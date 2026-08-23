@@ -39,32 +39,10 @@ import {
   resolveCoordinates,
   getMergedNearbyEssentials,
 } from "../../services/locations";
-
-const getSessionConfirmed = (rId?: string): boolean => {
-  if (!rId) return false;
-  try {
-    const raw = sessionStorage.getItem("btbs_confirmed_routes");
-    if (!raw) return false;
-    const list: string[] = JSON.parse(raw);
-    return Array.isArray(list) && list.includes(rId);
-  } catch {
-    return false;
-  }
-};
-
-const recordSessionConfirmed = (rId?: string): void => {
-  if (!rId) return;
-  try {
-    const raw = sessionStorage.getItem("btbs_confirmed_routes");
-    const list: string[] = raw ? JSON.parse(raw) : [];
-    if (!list.includes(rId)) {
-      list.push(rId);
-      sessionStorage.setItem("btbs_confirmed_routes", JSON.stringify(list));
-    }
-  } catch {
-    // Ignore storage errors
-  }
-};
+import {
+  getSessionConfirmed,
+  recordSessionConfirmed,
+} from "../../services/confirmations";
 
 /**
  * RouteDetails Page Component

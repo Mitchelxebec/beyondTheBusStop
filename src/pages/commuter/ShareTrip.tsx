@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../../contexts/AuthContext";
 import {
   BottomNavBar,
@@ -8,9 +9,15 @@ import {
   SecondaryButton,
   SectionLabel,
   Toast,
+  ConfirmRouteModal,
 } from "../../components";
 import { useCreateTrip, useStartTrip, useEndTrip } from "../../hooks/useTrips";
+import { ROUTE_QUERY_KEYS } from "../../hooks/useRoutes";
 import { shareTrip } from "../../services/trips";
+import {
+  getSessionConfirmed,
+  recordSessionConfirmed,
+} from "../../services/confirmations";
 import { getSocket } from "../../lib/socket";
 import type { Trip } from "../../types/trips";
 
@@ -94,6 +101,7 @@ type Step = "prepare" | "sharing" | "done";
 const ShareTrip = () => {
   const navigate = useNavigate();
   const location = useLocation();
+  const queryClient = useQueryClient();
   const { session } = useAuth();
 
   // Route data passed via location.state from RouteDetails
@@ -126,6 +134,28 @@ const ShareTrip = () => {
   const [copied, setCopied]       = useState(false);
   const [toastMsg, setToastMsg]   = useState<string | null>(null);
   const [endConfirm, setEndConfirm] = useState(false);
+
+  // ── Route Confirmation State ────────────────────────────────────────────────
+  const effectiveRouteId = activeTrip?.routeId || routeId;
+  const effectiveOrigin = activeTrip?.origin?.name || origin;
+  const effectiveDest = activeTrip?.destination?.name || destination;
+  const calculatedFare =
+    activeTrip && (activeTrip.fareLow || activeTrip.fareHigh)
+      ? Math.round(((activeTrip.fareLow || 0) + (activeTrip.fareHigh || 0)) / 2)
+      : typeof fare === "string" && !isNaN(Number(fare.replace(/[^\d]/g, ""))) && Number(fare.replace(/[^\d]/g, "")) > 0
+      ? Number(fare.replace(/[^\d]/g, ""))
+      : undefined;
+
+  const [isConfirmModalOpen, setIsConfirmModalOpen] = useState(false);
+  const [isSessionConfirmed, setIsSessionConfirmed] = useState<boolean>(() =>
+    getSessionConfirmed(effectiveRouteId)
+  );
+
+  useEffect(() => {
+    if (effectiveRouteId) {
+      setIsSessionConfirmed(getSessionConfirmed(effectiveRouteId));
+    }
+  }, [effectiveRouteId]);
 
   // ── Mutations ──────────────────────────────────────────────────────────────
   const createTripMutation = useCreateTrip();
@@ -280,6 +310,10 @@ const ShareTrip = () => {
       }
       await endTripMutation.mutateAsync(activeTrip._id);
       setStep("done");
+      const targetRouteId = activeTrip.routeId || routeId;
+      if (targetRouteId && !getSessionConfirmed(targetRouteId)) {
+        setIsConfirmModalOpen(true);
+      }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Could not end trip.";
       showToast(msg);
@@ -548,6 +582,49 @@ const ShareTrip = () => {
                   </div>
                 </section>
 
+                {/* ── Route Confirmation Feedback Section ── */}
+                {Boolean(effectiveRouteId) && (
+                  <section
+                    aria-labelledby="confirm-route-section-heading"
+                    className="bg-white rounded-2xl p-5 border border-black/5 flex flex-col gap-3.5"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex flex-col gap-1">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-[#005047]">
+                          Community Reliability
+                        </span>
+                        <h3 id="confirm-route-section-heading" className="text-sm font-bold text-[#1C1B1B] m-0">
+                          Help other commuters
+                        </h3>
+                        <p className="text-xs text-[#747878] m-0 leading-relaxed">
+                          Did you just use this route? Confirm the fare and your ride experience to keep corridor information accurate for everyone.
+                        </p>
+                      </div>
+                      <div className="w-9 h-9 rounded-xl bg-[#005047]/10 flex items-center justify-center text-[#005047] shrink-0">
+                        <CheckCircleIcon />
+                      </div>
+                    </div>
+
+                    <div className="pt-1">
+                      {isSessionConfirmed ? (
+                        <div className="flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-[#E6FAF6] border border-[#00C9A7]/30 text-[#007A62] text-xs font-bold w-full select-none">
+                          <CheckCircleIcon />
+                          <span>Route Confirmed ✓</span>
+                        </div>
+                      ) : (
+                        <PrimaryButton
+                          id="open-confirm-route-modal-share-btn"
+                          onClick={() => setIsConfirmModalOpen(true)}
+                          width="full"
+                        >
+                          <CheckCircleIcon />
+                          <span>Yes, confirm this route</span>
+                        </PrimaryButton>
+                      )}
+                    </div>
+                  </section>
+                )}
+
                 <PrimaryButton width="full" onClick={() => navigate("/home")}>
                   Back to Home
                 </PrimaryButton>
@@ -561,6 +638,29 @@ const ShareTrip = () => {
           </div>
         </div>
       </main>
+
+      {/* Confirm Route Experience Modal */}
+      {Boolean(effectiveRouteId) && (
+        <ConfirmRouteModal
+          isOpen={isConfirmModalOpen && Boolean(effectiveRouteId)}
+          onClose={() => setIsConfirmModalOpen(false)}
+          routeId={effectiveRouteId || ""}
+          originName={effectiveOrigin}
+          destName={effectiveDest}
+          initialFare={calculatedFare}
+          onSuccess={(response) => {
+            if (effectiveRouteId && response?.route) {
+              queryClient.invalidateQueries({ queryKey: ROUTE_QUERY_KEYS.all });
+              queryClient.invalidateQueries({
+                queryKey: ROUTE_QUERY_KEYS.detail(effectiveRouteId),
+              });
+              recordSessionConfirmed(effectiveRouteId);
+              setIsSessionConfirmed(true);
+            }
+            showToast("Thank you! Your confirmation helps improve this route's reliability.");
+          }}
+        />
+      )}
 
       <Toast message={toastMsg} />
     </div>

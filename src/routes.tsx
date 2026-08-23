@@ -5,7 +5,7 @@ import ProtectedRoute from "./components/ProtectedRoute";
 import GuestRoute from "./components/GuestRoute";
 
 // ── Lazy page imports ─────────────────────────────────────────────────────
-const Splash                = lazy(() => import("./pages/auth/Splash"));
+const SplashScreen          = lazy(() => import("./pages/SplashScreen"));
 const Onboarding1           = lazy(() => import("./pages/auth/Onboarding1"));
 const Onboarding2           = lazy(() => import("./pages/auth/Onboarding2"));
 const Onboarding3           = lazy(() => import("./pages/auth/Onboarding3"));
@@ -62,7 +62,7 @@ const auth = (el: React.ReactNode, role?: "commuter" | "business") => (
 export const router = createBrowserRouter([
   // ── Public (no auth needed) ───────────────────────────────────────────────
   { path: "/trip/:shareToken",        element: s(<PublicTrip />) },
-  { path: "/",                        element: s(<Splash />) },
+  { path: "/",                        element: s(<SplashScreen />) },
   { path: "/onboarding",              element: <Navigate to="/onboarding/1" replace /> },
   { path: "/onboarding/1",            element: s(<Onboarding1 />) },
   { path: "/onboarding/2",            element: s(<Onboarding2 />) },

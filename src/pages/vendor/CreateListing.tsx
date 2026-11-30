@@ -1,11 +1,14 @@
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import { Camera, X, AlertCircle, Loader2, Building2, Tag } from "lucide-react";
 import { useAuth } from "../../contexts/AuthContext";
 import PrimaryButton from "../../components/PrimaryButton";
 import Toast from "../../components/Toast";
 import LocationPickerMap from "../../components/LocationPickerMap";
 import { createListing, uploadListingPhotos } from "../../services/listings";
+import { useSafeTimeout } from "../../hooks/useSubscription";
+import { IMAGE_ACCEPT_ATTR, partitionImageFiles } from "../../lib/imageValidation";
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
 
@@ -47,6 +50,7 @@ const DEFAULT_LNG = 3.3841;
  */
 const CreateListing = () => {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const { session } = useAuth();
 
   // Read-only business profile info from session
@@ -62,14 +66,30 @@ const CreateListing = () => {
   const [errors, setErrors] = useState<FormErrors>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  // Set once the listing is created; keeps submit disabled until navigation.
+  const [isCreated, setIsCreated] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const scheduleToastClear = useSafeTimeout();
+  const scheduleNavigate = useSafeTimeout();
+
+  // Revoke any remaining preview blob URLs on unmount.
+  const photosRef = useRef<PhotoPreview[]>([]);
+  useEffect(() => {
+    photosRef.current = photos;
+  }, [photos]);
+  useEffect(
+    () => () => {
+      photosRef.current.forEach((p) => URL.revokeObjectURL(p.previewUrl));
+    },
+    []
+  );
 
   // ── Toast helper ────────────────────────────────────────────────────────────
   const showToast = (msg: string) => {
     setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3500);
+    scheduleToastClear(() => setToastMessage(null), 3500);
   };
 
   // ── Location handler ────────────────────────────────────────────────────────
@@ -90,25 +110,32 @@ const CreateListing = () => {
   // ── Photo handling ──────────────────────────────────────────────────────────
   const handlePhotoSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? []);
+    // Reset file input so same file can be re-selected if removed
+    if (fileInputRef.current) fileInputRef.current.value = "";
     if (!files.length) return;
 
-    const newPreviews: PhotoPreview[] = files.map((file) => ({
+    const { valid, error } = partitionImageFiles(files);
+    if (error) showToast(error);
+
+    // Cap at 5 before creating blob URLs so nothing is leaked for dropped files.
+    const room = Math.max(0, 5 - photos.length);
+    const accepted = valid.slice(0, room);
+    if (valid.length > room) showToast("You can upload up to 5 photos.");
+    if (!accepted.length) return;
+
+    const newPreviews: PhotoPreview[] = accepted.map((file) => ({
       file,
       previewUrl: URL.createObjectURL(file),
     }));
 
-    setPhotos((prev) => [...prev, ...newPreviews].slice(0, 5)); // cap at 5
-    // Reset file input so same file can be re-selected if removed
-    if (fileInputRef.current) fileInputRef.current.value = "";
+    setPhotos((prev) => [...prev, ...newPreviews]);
   };
 
   const removePhoto = (index: number) => {
-    setPhotos((prev) => {
-      const copy = [...prev];
-      URL.revokeObjectURL(copy[index].previewUrl); // free memory
-      copy.splice(index, 1);
-      return copy;
-    });
+    const target = photos[index];
+    if (!target) return;
+    URL.revokeObjectURL(target.previewUrl); // free memory
+    setPhotos((prev) => prev.filter((p) => p !== target));
   };
 
   // ── Validation ──────────────────────────────────────────────────────────────
@@ -129,6 +156,7 @@ const CreateListing = () => {
   // ── Submit ──────────────────────────────────────────────────────────────────
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting || isCreated) return;
     setSubmitError(null);
 
     if (!validate()) return;
@@ -158,11 +186,13 @@ const CreateListing = () => {
         photoUrls: uploadedPhotoUrls,
       });
 
-      // Free blob URLs
-      photos.forEach((p) => URL.revokeObjectURL(p.previewUrl));
+      setIsCreated(true);
+      queryClient.invalidateQueries({ queryKey: ["listings", "my"] });
+      queryClient.invalidateQueries({ queryKey: ["vendor-analytics"] });
 
       showToast("Listing created successfully!");
-      setTimeout(() => navigate("/vendor/home"), 1500);
+      // Blob URLs are revoked by the unmount cleanup.
+      scheduleNavigate(() => navigate("/vendor/home"), 1500);
     } catch (err: unknown) {
       const message =
         err instanceof Error
@@ -176,9 +206,9 @@ const CreateListing = () => {
 
   // ── Render ──────────────────────────────────────────────────────────────────
   return (
-    <div className="flex flex-col min-h-dvh bg-[#F5F5F0]">
+    <div className="flex flex-col min-h-dvh bg-surface">
       {/* ── Page Header ─────────────────────────────────────────────────── */}
-      <header className="sticky top-0 z-20 bg-[#F5F5F0]/95 backdrop-blur-sm border-b border-black/5">
+      <header className="sticky top-0 z-20 bg-surface/95 backdrop-blur-sm border-b border-black/5">
         <div
           className="flex items-center gap-3 px-4 sm:px-6 py-3.5 mx-auto"
           style={{ maxWidth: "min(100%, 44rem)" }}
@@ -186,7 +216,7 @@ const CreateListing = () => {
           <button
             type="button"
             onClick={() => navigate("/vendor/home")}
-            className="p-1.5 -ml-1.5 rounded-lg text-[#1C1B1B] hover:bg-black/5 active:scale-95 transition-all"
+            className="p-1.5 -ml-1.5 rounded-lg text-ink hover:bg-black/5 active:scale-95 transition-all"
             aria-label="Back to Vendor Home"
           >
             <svg
@@ -205,10 +235,10 @@ const CreateListing = () => {
           </button>
 
           <div className="flex flex-col min-w-0">
-            <h1 className="text-base font-bold text-[#1C1B1B] m-0 leading-tight">
+            <h1 className="text-base font-bold text-ink m-0 leading-tight">
               Create New Listing
             </h1>
-            <p className="text-[11px] text-[#747878] m-0 leading-tight">
+            <p className="text-[11px] text-ink-muted m-0 leading-tight">
               Step 1 of 1 · Basic Info
             </p>
           </div>
@@ -240,36 +270,36 @@ const CreateListing = () => {
           {/* ── Read-Only Business Profile Info ─────────────────────────── */}
           <div className="bg-white rounded-2xl p-4 border border-black/5 shadow-xs flex flex-col gap-3">
             <div className="flex items-center justify-between">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-[#747878]">
+              <span className="text-[10px] font-bold text-ink-muted">
                 Business Profile Details
               </span>
-              <span className="text-[10px] text-[#A4A7A7] font-medium">
+              <span className="text-[10px] text-ink-faint font-medium">
                 Read-only
               </span>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-0.5">
               {/* Business Name */}
-              <div className="flex items-start gap-2.5 bg-[#F5F5F0] rounded-xl p-3">
-                <Building2 className="w-4 h-4 text-[#747878] shrink-0 mt-0.5" />
+              <div className="flex items-start gap-2.5 bg-surface rounded-xl p-3">
+                <Building2 className="w-4 h-4 text-ink-muted shrink-0 mt-0.5" />
                 <div className="flex flex-col min-w-0">
-                  <span className="text-[10px] font-medium text-[#747878]">
+                  <span className="text-[10px] font-medium text-ink-muted">
                     Business Name
                   </span>
-                  <span className="text-sm font-bold text-[#1C1B1B] truncate">
+                  <span className="text-sm font-bold text-ink truncate">
                     {displayBusinessName}
                   </span>
                 </div>
               </div>
 
               {/* Category */}
-              <div className="flex items-start gap-2.5 bg-[#F5F5F0] rounded-xl p-3">
-                <Tag className="w-4 h-4 text-[#005047] shrink-0 mt-0.5" />
+              <div className="flex items-start gap-2.5 bg-surface rounded-xl p-3">
+                <Tag className="w-4 h-4 text-brand-700 shrink-0 mt-0.5" />
                 <div className="flex flex-col min-w-0">
-                  <span className="text-[10px] font-medium text-[#747878]">
+                  <span className="text-[10px] font-medium text-ink-muted">
                     Category
                   </span>
-                  <span className="text-sm font-semibold text-[#005047] truncate">
+                  <span className="text-sm font-semibold text-brand-700 truncate">
                     {displayCategory}
                   </span>
                 </div>
@@ -287,7 +317,7 @@ const CreateListing = () => {
               <p className="text-xs text-red-500 px-1">{errors.location}</p>
             )}
             {locationMoved && location && (
-              <p className="text-[11px] text-[#747878] px-1">
+              <p className="text-[11px] text-ink-muted px-1">
                 Pin set at {location.lat.toFixed(5)}, {location.lng.toFixed(5)}
               </p>
             )}
@@ -327,7 +357,7 @@ const CreateListing = () => {
                 className={`text-[11px] ${
                   description.length < 20 && description.length > 0
                     ? "text-red-400"
-                    : "text-[#747878]"
+                    : "text-ink-muted"
                 }`}
               >
                 {description.length} / 20 min
@@ -340,7 +370,7 @@ const CreateListing = () => {
             <div className="flex items-center justify-between px-1">
               <label className="text-sm font-medium text-gray-700">
                 Upload Photos
-                <span className="ml-1 text-xs font-normal text-[#747878]">
+                <span className="ml-1 text-xs font-normal text-ink-muted">
                   (optional · max 5)
                 </span>
               </label>
@@ -375,7 +405,7 @@ const CreateListing = () => {
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    className="w-20 h-20 rounded-xl border-2 border-dashed border-gray-300 hover:border-[#F5B800] flex items-center justify-center text-gray-400 hover:text-[#F5B800] transition-colors"
+                    className="w-20 h-20 rounded-xl border-2 border-dashed border-gray-300 hover:border-brand-600 flex items-center justify-center text-gray-400 hover:text-brand-600 transition-colors"
                     aria-label="Add more photos"
                   >
                     <Camera className="w-5 h-5" aria-hidden="true" />
@@ -389,18 +419,18 @@ const CreateListing = () => {
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="w-full border-2 border-dashed border-gray-300 rounded-2xl py-8 flex flex-col items-center justify-center gap-2 hover:border-[#F5B800] hover:bg-yellow-50/30 transition-colors group"
+                className="w-full border-2 border-dashed border-gray-300 rounded-2xl py-8 flex flex-col items-center justify-center gap-2 hover:border-brand-600 hover:bg-yellow-50/30 transition-colors group"
                 aria-label="Upload photos"
               >
                 <div className="w-10 h-10 rounded-full bg-gray-100 group-hover:bg-yellow-100 flex items-center justify-center transition-colors">
-                  <Camera className="w-5 h-5 text-gray-400 group-hover:text-[#F5B800] transition-colors" aria-hidden="true" />
+                  <Camera className="w-5 h-5 text-gray-400 group-hover:text-brand-600 transition-colors" aria-hidden="true" />
                 </div>
                 <div className="text-center">
                   <p className="text-sm font-medium text-gray-600 m-0">
                     Tap to add photos
                   </p>
-                  <p className="text-xs text-[#747878] m-0 mt-0.5">
-                    JPG, PNG · Up to 5 photos
+                  <p className="text-xs text-ink-muted m-0 mt-0.5">
+                    JPG, PNG, WEBP · Up to 5 photos
                   </p>
                 </div>
               </button>
@@ -410,7 +440,7 @@ const CreateListing = () => {
             <input
               ref={fileInputRef}
               type="file"
-              accept="image/*"
+              accept={IMAGE_ACCEPT_ATTR}
               multiple
               className="sr-only"
               aria-hidden="true"
@@ -418,7 +448,7 @@ const CreateListing = () => {
             />
 
             {/* Transparent note about upload */}
-            <p className="text-[11px] text-[#A4A7A7] px-1 m-0">
+            <p className="text-[11px] text-ink-faint px-1 m-0">
               Supported formats: JPG, PNG, WEBP (up to 5 photos, max 5MB each).
             </p>
           </div>
@@ -426,13 +456,13 @@ const CreateListing = () => {
       </main>
 
       {/* ── Sticky Bottom CTA ────────────────────────────────────────────── */}
-      <div className="fixed bottom-0 left-0 right-0 z-20 bg-[#F5F5F0]/95 backdrop-blur-sm border-t border-black/5 px-4 sm:px-6 py-4 safe-area-inset-bottom">
+      <div className="fixed bottom-0 left-0 right-0 z-20 bg-surface/95 backdrop-blur-sm border-t border-black/5 px-4 sm:px-6 py-4 safe-area-inset-bottom">
         <div className="mx-auto" style={{ maxWidth: "min(100%, 44rem)" }}>
           <PrimaryButton
             type="submit"
             form="create-listing-form"
             width="full"
-            disabled={isSubmitting}
+            disabled={isSubmitting || isCreated}
             className="py-4 text-base"
           >
             {isSubmitting ? (

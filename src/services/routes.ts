@@ -65,7 +65,7 @@ export async function searchRoutes(
 
 /** GET /routes/:id */
 export async function getRouteById(id: string): Promise<GetRouteByIdResponse> {
-  const { data } = await api.get<GetRouteByIdResponse>(`/routes/${id}`);
+  const { data } = await api.get<GetRouteByIdResponse>(`/routes/${encodeURIComponent(id)}`);
   return {
     ...data,
     route: data.route ? normalizeRoute(data.route) : data.route,

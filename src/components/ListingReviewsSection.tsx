@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Star, MessageSquare, AlertCircle, CheckCircle2, Loader2, Send } from "lucide-react";
 import { getListingReviews, createReview } from "../services/reviews";
 import { useAuth } from "../contexts/AuthContext";
+import { useToast } from "../hooks/useToast";
 import PrimaryButton from "./PrimaryButton";
 
 interface ListingReviewsSectionProps {
@@ -20,7 +21,7 @@ export const ListingReviewsSection: React.FC<ListingReviewsSectionProps> = ({
   const [comment, setComment] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
-  const [submitSuccess, setSubmitSuccess] = useState<string | null>(null);
+  const { toastMessage: submitSuccess, showToast: showSuccess, hideToast: hideSuccess } = useToast(4000);
 
   // ── Live Query: GET /api/reviews/:listingId ───────────────────────────────
   const {
@@ -44,7 +45,7 @@ export const ListingReviewsSection: React.FC<ListingReviewsSectionProps> = ({
     }
 
     setSubmitError(null);
-    setSubmitSuccess(null);
+    hideSuccess();
     setIsSubmitting(true);
 
     try {
@@ -54,17 +55,20 @@ export const ListingReviewsSection: React.FC<ListingReviewsSectionProps> = ({
       });
 
       queryClient.invalidateQueries({ queryKey: ["listing-reviews", listingId] });
-      setSubmitSuccess("Review submitted successfully!");
+      showSuccess("Review submitted successfully!");
       setComment("");
       setShowReviewForm(false);
-      setTimeout(() => setSubmitSuccess(null), 4000);
-    } catch (err: any) {
-      if (err?.response?.status === 409) {
+    } catch (err: unknown) {
+      const e = err as {
+        response?: { status?: number; data?: { message?: string } };
+        message?: string;
+      };
+      if (e?.response?.status === 409) {
         setSubmitError("You have already reviewed this listing.");
       } else {
         const msg =
-          err?.response?.data?.message ||
-          err?.message ||
+          e?.response?.data?.message ||
+          e?.message ||
           "Failed to submit review.";
         setSubmitError(msg);
       }
@@ -78,11 +82,11 @@ export const ListingReviewsSection: React.FC<ListingReviewsSectionProps> = ({
       {/* Header / Summary */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
-          <span className="text-xs font-bold text-[#1C1B1B]">
+          <span className="text-xs font-bold text-ink">
             Customer Reviews
           </span>
-          <div className="flex items-center gap-1 bg-[#FFF8E6] px-2 py-0.5 rounded-md text-[11px] font-bold text-[#8A6200]">
-            <Star className="w-3 h-3 fill-[#FFC72C] text-[#FFC72C]" />
+          <div className="flex items-center gap-1 bg-brand-50 px-2 py-0.5 rounded-md text-[11px] font-bold text-brand-700">
+            <Star className="w-3 h-3 fill-brand-600 text-brand-600" />
             <span>
               {summary.averageRating > 0
                 ? summary.averageRating.toFixed(1)
@@ -98,7 +102,7 @@ export const ListingReviewsSection: React.FC<ListingReviewsSectionProps> = ({
           <button
             type="button"
             onClick={() => setShowReviewForm(true)}
-            className="text-xs font-bold text-[#005047] hover:underline cursor-pointer flex items-center gap-1"
+            className="text-xs font-bold text-brand-700 hover:underline cursor-pointer flex items-center gap-1"
           >
             <MessageSquare className="w-3.5 h-3.5" />
             <span>Write a review</span>
@@ -107,7 +111,7 @@ export const ListingReviewsSection: React.FC<ListingReviewsSectionProps> = ({
       </div>
 
       {submitSuccess && (
-        <div className="bg-[#E6FAF6] text-[#005047] text-xs font-semibold p-3 rounded-xl flex items-center gap-2 border border-[#005047]/20">
+        <div className="bg-brand-50 text-brand-700 text-xs font-semibold p-3 rounded-xl flex items-center gap-2 border border-brand-700/20">
           <CheckCircle2 className="w-4 h-4 shrink-0" />
           <span>{submitSuccess}</span>
         </div>
@@ -117,10 +121,10 @@ export const ListingReviewsSection: React.FC<ListingReviewsSectionProps> = ({
       {showReviewForm && (
         <form
           onSubmit={handleSubmitReview}
-          className="bg-[#F9F8F6] p-4 rounded-2xl border border-neutral-200/80 flex flex-col gap-3 animate-in fade-in duration-150"
+          className="bg-surface p-4 rounded-2xl border border-neutral-200/80 flex flex-col gap-3 animate-in fade-in duration-150"
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-[#1C1B1B]">
+            <span className="text-xs font-bold text-ink">
               Your Rating & Feedback
             </span>
             {/* Star Selector */}
@@ -138,7 +142,7 @@ export const ListingReviewsSection: React.FC<ListingReviewsSectionProps> = ({
                   <Star
                     className={`w-4 h-4 transition-colors ${
                       star <= (hoverRating ?? rating)
-                        ? "fill-[#FFC72C] text-[#FFC72C]"
+                        ? "fill-brand-600 text-brand-600"
                         : "text-neutral-300"
                     }`}
                   />
@@ -148,7 +152,7 @@ export const ListingReviewsSection: React.FC<ListingReviewsSectionProps> = ({
           </div>
 
           {submitError && (
-            <div className="bg-[#FCE8E6] text-[#BA1A1A] text-xs font-semibold p-2.5 rounded-xl flex items-center gap-2 border border-[#BA1A1A]/20">
+            <div className="bg-danger-50 text-danger text-xs font-semibold p-2.5 rounded-xl flex items-center gap-2 border border-danger/20">
               <AlertCircle className="w-4 h-4 shrink-0" />
               <span>{submitError}</span>
             </div>
@@ -159,7 +163,7 @@ export const ListingReviewsSection: React.FC<ListingReviewsSectionProps> = ({
             onChange={(e) => setComment(e.target.value)}
             placeholder="Share your experience with this vendor (e.g. food quality, pricing, promptness)..."
             rows={2}
-            className="w-full text-xs p-3 rounded-xl border border-neutral-200 bg-white focus:border-[#005047] focus:ring-1 focus:ring-[#005047] outline-none resize-none text-[#1C1B1B]"
+            className="w-full text-xs p-3 rounded-xl border border-neutral-200 bg-white focus:border-brand-700 focus:ring-1 focus:ring-brand-700 outline-none resize-none text-ink"
           />
 
           <div className="flex items-center justify-end gap-2">
@@ -170,7 +174,7 @@ export const ListingReviewsSection: React.FC<ListingReviewsSectionProps> = ({
                 setSubmitError(null);
               }}
               disabled={isSubmitting}
-              className="px-3 py-1.5 text-xs text-[#747878] hover:text-[#1C1B1B] font-medium transition-colors"
+              className="px-3 py-1.5 text-xs text-ink-muted hover:text-ink font-medium transition-colors"
             >
               Cancel
             </button>
@@ -195,11 +199,11 @@ export const ListingReviewsSection: React.FC<ListingReviewsSectionProps> = ({
       {/* Reviews List */}
       {isLoading ? (
         <div className="flex items-center justify-center py-4 text-neutral-400 gap-2">
-          <Loader2 className="w-4 h-4 animate-spin text-[#005047]" />
+          <Loader2 className="w-4 h-4 animate-spin text-brand-700" />
           <span className="text-xs">Loading reviews...</span>
         </div>
       ) : isError ? (
-        <span className="text-[11px] text-[#BA1A1A]">
+        <span className="text-[11px] text-danger">
           Unable to load reviews for this listing.
         </span>
       ) : reviews.length === 0 ? (
@@ -217,10 +221,10 @@ export const ListingReviewsSection: React.FC<ListingReviewsSectionProps> = ({
             return (
               <div
                 key={rev._id}
-                className="p-3 rounded-xl bg-[#F9F8F6] border border-black/5 flex flex-col gap-1 text-xs"
+                className="p-3 rounded-xl bg-surface border border-black/5 flex flex-col gap-1 text-xs"
               >
                 <div className="flex items-center justify-between">
-                  <span className="font-bold text-[#1C1B1B]">
+                  <span className="font-bold text-ink">
                     {reviewerName}
                   </span>
                   <div className="flex items-center gap-0.5">
@@ -229,14 +233,14 @@ export const ListingReviewsSection: React.FC<ListingReviewsSectionProps> = ({
                         key={s}
                         className={`w-3 h-3 ${
                           s <= rev.rating
-                            ? "fill-[#FFC72C] text-[#FFC72C]"
+                            ? "fill-brand-600 text-brand-600"
                             : "text-neutral-200"
                         }`}
                       />
                     ))}
                   </div>
                 </div>
-                <p className="text-[#444748] text-[11px] m-0 leading-relaxed">
+                <p className="text-ink-soft text-[11px] m-0 leading-relaxed">
                   {rev.comment}
                 </p>
               </div>

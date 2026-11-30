@@ -6,6 +6,8 @@ import { usePublicTrip, useTripDirections } from "../../hooks/useTrips";
 import { getSocket, type LocationUpdatedEvent } from "../../lib/socket";
 import type { PublicTrip as PublicTripType, TripDirections } from "../../types/trips";
 import { formatFareRange } from "../../types/routes";
+import { escapeHtml } from "../../lib/escapeHtml";
+import { LIGHT_TILE_URL, LIGHT_TILE_OPTIONS } from "../../lib/mapTiles";
 
 // ─── Polyline Decoding Utility ─────────────────────────────────────────────────
 
@@ -80,10 +82,10 @@ const ShieldIcon = () => (
 // ─── Status pill ──────────────────────────────────────────────────────────────
 
 const STATUS_STYLES: Record<string, { bg: string; text: string; dot: string; label: string }> = {
-  planned:   { bg: "bg-[#FFF8E6]",  text: "text-[#8A6200]", dot: "bg-[#FFC72C]",       label: "Trip Planned" },
-  active:    { bg: "bg-[#E6FAF6]",  text: "text-[#005047]", dot: "bg-[#00C9A7] animate-pulse", label: "Live — Tracking Active" },
-  completed: { bg: "bg-[#F4F1EE]",  text: "text-[#444748]", dot: "bg-neutral-400",      label: "Trip Completed" },
-  cancelled: { bg: "bg-[#FCE8E6]",  text: "text-[#BA1A1A]", dot: "bg-[#BA1A1A]",        label: "Trip Cancelled" },
+  planned:   { bg: "bg-brand-50",  text: "text-brand-700", dot: "bg-brand-600",       label: "Trip Planned" },
+  active:    { bg: "bg-brand-50",  text: "text-brand-700", dot: "bg-brand-500 animate-pulse", label: "Live — Tracking Active" },
+  completed: { bg: "bg-surface",  text: "text-ink-soft", dot: "bg-neutral-400",      label: "Trip Completed" },
+  cancelled: { bg: "bg-danger-50",  text: "text-danger", dot: "bg-danger",        label: "Trip Cancelled" },
 };
 
 // ─── Detail row ───────────────────────────────────────────────────────────────
@@ -98,12 +100,12 @@ const DetailRow = ({
   value: string;
 }) => (
   <div className="flex items-start gap-3">
-    <span className="w-8 h-8 rounded-lg bg-[#F4F1EE] flex items-center justify-center shrink-0 text-[#444748]">
+    <span className="w-8 h-8 rounded-lg bg-surface flex items-center justify-center shrink-0 text-ink-soft">
       {icon}
     </span>
     <div className="flex flex-col min-w-0">
-      <span className="text-[10px] font-bold uppercase tracking-wider text-[#747878]">{label}</span>
-      <span className="text-sm font-semibold text-[#1C1B1B]">{value}</span>
+      <span className="text-[10px] font-bold text-ink-muted">{label}</span>
+      <span className="text-sm font-semibold text-ink">{value}</span>
     </div>
   </div>
 );
@@ -119,24 +121,19 @@ interface PublicTripMapProps {
 const PublicTripMap = ({ trip, directions, liveLocation }: PublicTripMapProps) => {
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const mapInstanceRef = useRef<L.Map | null>(null);
+  const routeLayerRef = useRef<L.LayerGroup | null>(null);
   const liveMarkerRef = useRef<L.Marker | null>(null);
 
   const effectiveLocation = liveLocation || trip.currentLocation;
+  const liveLat = effectiveLocation?.latitude;
+  const liveLng = effectiveLocation?.longitude;
 
-  // 1. Initialize and render base map + polyline + origin/destination markers
+  const originLabel = trip.boardingPoint?.name || trip.origin?.name || "Boarding point";
+  const destLabel = trip.dropOffPoint?.name || trip.destination?.name || "Drop-off point";
+
+  // 1. Create the map once; route layers and the live pin are updated in place.
   useEffect(() => {
     if (!mapContainerRef.current) return;
-
-    if (mapInstanceRef.current) {
-      mapInstanceRef.current.remove();
-      mapInstanceRef.current = null;
-    }
-
-    // Default coordinates if directions resolution fails
-    const oLat = directions?.originLocation?.latitude || 6.5538;
-    const oLng = directions?.originLocation?.longitude || 3.3552;
-    const dLat = directions?.destinationLocation?.latitude || 6.6018;
-    const dLng = directions?.destinationLocation?.longitude || 3.3515;
 
     const map = L.map(mapContainerRef.current, {
       zoomControl: false,
@@ -146,10 +143,30 @@ const PublicTripMap = ({ trip, directions, liveLocation }: PublicTripMapProps) =
     mapInstanceRef.current = map;
 
     // Tile layer
-    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      maxZoom: 19,
-      subdomains: ["a", "b", "c"],
-    }).addTo(map);
+    L.tileLayer(LIGHT_TILE_URL, LIGHT_TILE_OPTIONS).addTo(map);
+
+    routeLayerRef.current = L.layerGroup().addTo(map);
+
+    return () => {
+      map.remove();
+      mapInstanceRef.current = null;
+      routeLayerRef.current = null;
+      liveMarkerRef.current = null;
+    };
+  }, []);
+
+  // 2. Render polyline + origin/destination markers (rebuilt only when route data changes)
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    const layer = routeLayerRef.current;
+    if (!map || !layer) return;
+    layer.clearLayers();
+
+    // Default coordinates if directions resolution fails
+    const oLat = directions?.originLocation?.latitude || 6.5538;
+    const oLng = directions?.originLocation?.longitude || 3.3552;
+    const dLat = directions?.destinationLocation?.latitude || 6.6018;
+    const dLng = directions?.destinationLocation?.longitude || 3.3515;
 
     // Custom Origin Marker Icon
     const originIcon = L.divIcon({
@@ -158,7 +175,7 @@ const PublicTripMap = ({ trip, directions, liveLocation }: PublicTripMapProps) =
         <div style="display: flex; flex-direction: column; align-items: center; transform: translate(-50%, -100%);">
           <div style="background-color: #005047; color: #79F7E3; border: 2px solid white; box-shadow: 0 4px 10px rgba(0,0,0,0.3); border-radius: 9999px; padding: 4px 8px; font-size: 10px; font-weight: 700; display: flex; align-items: center; gap: 4px; white-space: nowrap;">
             <span style="width: 6px; height: 6px; border-radius: 9999px; background-color: #79F7E3;"></span>
-            ${trip.boardingPoint.name || trip.origin.name}
+            ${escapeHtml(originLabel)}
           </div>
           <div style="width: 0; height: 0; border-left: 6px solid transparent; border-right: 6px solid transparent; border-top: 8px solid #005047; margin-top: -1px;"></div>
         </div>
@@ -174,7 +191,7 @@ const PublicTripMap = ({ trip, directions, liveLocation }: PublicTripMapProps) =
         <div style="display: flex; flex-direction: column; align-items: center; transform: translate(-50%, -100%);">
           <div style="background-color: #FFC72C; color: #1C1B1B; border: 2px solid white; box-shadow: 0 4px 10px rgba(0,0,0,0.3); border-radius: 9999px; padding: 4px 8px; font-size: 10px; font-weight: 800; display: flex; align-items: center; gap: 4px; white-space: nowrap;">
             <span style="width: 6px; height: 6px; border-radius: 9999px; background-color: #6F5400;"></span>
-            ${trip.dropOffPoint.name || trip.destination.name}
+            ${escapeHtml(destLabel)}
           </div>
           <div style="width: 0; height: 0; border-left: 6px solid transparent; border-right: 6px solid transparent; border-top: 8px solid #FFC72C; margin-top: -1px;"></div>
         </div>
@@ -183,11 +200,11 @@ const PublicTripMap = ({ trip, directions, liveLocation }: PublicTripMapProps) =
       iconAnchor: [0, 0],
     });
 
-    const originMarker = L.marker([oLat, oLng], { icon: originIcon }).addTo(map);
-    const destMarker = L.marker([dLat, dLng], { icon: destIcon }).addTo(map);
+    const originMarker = L.marker([oLat, oLng], { icon: originIcon }).addTo(layer);
+    const destMarker = L.marker([dLat, dLng], { icon: destIcon }).addTo(layer);
 
-    originMarker.bindPopup(`<b>Boarding Point:</b> ${trip.boardingPoint.name || trip.origin.name}`);
-    destMarker.bindPopup(`<b>Drop-off Point:</b> ${trip.dropOffPoint.name || trip.destination.name}`);
+    originMarker.bindPopup(`<b>Boarding Point:</b> ${escapeHtml(originLabel)}`);
+    destMarker.bindPopup(`<b>Drop-off Point:</b> ${escapeHtml(destLabel)}`);
 
     // Draw Polyline: Decoded polyline if available, or Option A straight dashed fallback line
     let polylineCoords: [number, number][] = [];
@@ -201,12 +218,12 @@ const PublicTripMap = ({ trip, directions, liveLocation }: PublicTripMapProps) =
 
     if (polylineCoords.length > 0) {
       L.polyline(polylineCoords, {
-        color: "#005047",
+        color: "#0A6B5C",
         weight: 5,
         opacity: 0.9,
         lineCap: "round",
         lineJoin: "round",
-      }).addTo(map);
+      }).addTo(layer);
 
       map.fitBounds(L.latLngBounds(polylineCoords), {
         padding: [36, 36],
@@ -220,14 +237,14 @@ const PublicTripMap = ({ trip, directions, liveLocation }: PublicTripMapProps) =
           [dLat, dLng],
         ],
         {
-          color: "#005047",
+          color: "#0A6B5C",
           weight: 4,
           dashArray: "6, 8",
           opacity: 0.85,
           lineCap: "round",
           lineJoin: "round",
         }
-      ).addTo(map);
+      ).addTo(layer);
 
       map.fitBounds(
         L.latLngBounds([
@@ -240,24 +257,14 @@ const PublicTripMap = ({ trip, directions, liveLocation }: PublicTripMapProps) =
         }
       );
     }
+  }, [originLabel, destLabel, directions]);
 
-    return () => {
-      if (mapInstanceRef.current) {
-        mapInstanceRef.current.remove();
-        mapInstanceRef.current = null;
-      }
-    };
-  }, [trip, directions]);
-
-  // 2. Real-time Live Location Pin Updates via Socket.IO
+  // 3. Real-time Live Location Pin Updates via Socket.IO
   useEffect(() => {
     const map = mapInstanceRef.current;
     if (!map) return;
 
-    if (effectiveLocation && typeof effectiveLocation.latitude === "number" && typeof effectiveLocation.longitude === "number") {
-      const lat = effectiveLocation.latitude;
-      const lng = effectiveLocation.longitude;
-
+    if (typeof liveLat === "number" && typeof liveLng === "number") {
       const liveIcon = L.divIcon({
         className: "custom-leaflet-live-commuter-marker",
         html: `
@@ -273,13 +280,13 @@ const PublicTripMap = ({ trip, directions, liveLocation }: PublicTripMapProps) =
       });
 
       if (!liveMarkerRef.current) {
-        liveMarkerRef.current = L.marker([lat, lng], { icon: liveIcon, zIndexOffset: 1000 }).addTo(map);
+        liveMarkerRef.current = L.marker([liveLat, liveLng], { icon: liveIcon, zIndexOffset: 1000 }).addTo(map);
         liveMarkerRef.current.bindPopup("<b>Commuter Live Location</b>");
       } else {
-        liveMarkerRef.current.setLatLng([lat, lng]);
+        liveMarkerRef.current.setLatLng([liveLat, liveLng]);
       }
     }
-  }, [effectiveLocation]);
+  }, [liveLat, liveLng]);
 
   return (
     <div className="w-full h-64 sm:h-72 rounded-2xl overflow-hidden shadow-inner border border-black/5 relative z-0">
@@ -288,6 +295,8 @@ const PublicTripMap = ({ trip, directions, liveLocation }: PublicTripMapProps) =
   );
 };
 
+type ConnectionStatus = "connecting" | "connected" | "reconnecting" | "lost";
+
 // ─── Trip card ────────────────────────────────────────────────────────────────
 
 interface TripCardProps {
@@ -295,9 +304,16 @@ interface TripCardProps {
   directions?: TripDirections | null;
   liveLocation: { latitude: number; longitude: number; updatedAt: string } | null;
   sharingStopped: boolean;
+  connectionStatus: ConnectionStatus;
 }
 
-const TripCard = ({ trip, directions, liveLocation, sharingStopped }: TripCardProps) => {
+const CONNECTION_MESSAGES: Record<Exclude<ConnectionStatus, "connected">, string> = {
+  connecting: "Connecting to live updates…",
+  reconnecting: "Reconnecting to live updates…",
+  lost: "Connection lost. Live updates are unavailable — refresh the page to try again.",
+};
+
+const TripCard = ({ trip, directions, liveLocation, sharingStopped, connectionStatus }: TripCardProps) => {
   const status = STATUS_STYLES[trip.status] ?? STATUS_STYLES.planned;
   const effectiveLocation = liveLocation || trip.currentLocation;
 
@@ -305,10 +321,10 @@ const TripCard = ({ trip, directions, liveLocation, sharingStopped }: TripCardPr
     <div className="flex flex-col gap-5">
 
       {/* Hero route card */}
-      <div className="bg-[#00C9A7] rounded-2xl p-5 flex flex-col gap-3">
+      <div className="bg-brand-500 rounded-2xl p-5 flex flex-col gap-3">
         <div className="flex items-start justify-between gap-3">
           <div className="flex flex-col gap-1">
-            <span className="text-[10px] font-bold tracking-widest uppercase text-[#005047]">
+            <span className="text-[10px] font-bold text-brand-700">
               Shared Trip
             </span>
             <div className="flex items-center gap-2 text-white font-bold text-xl flex-wrap">
@@ -326,6 +342,21 @@ const TripCard = ({ trip, directions, liveLocation, sharingStopped }: TripCardPr
         </div>
       </div>
 
+      {/* Live connection status (only relevant while the trip is active) */}
+      {trip.status === "active" && connectionStatus !== "connected" && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={`rounded-xl px-4 py-3 text-xs font-semibold ${
+            connectionStatus === "lost"
+              ? "bg-danger-50 text-danger"
+              : "bg-brand-50 text-brand-700"
+          }`}
+        >
+          {CONNECTION_MESSAGES[connectionStatus]}
+        </div>
+      )}
+
       {/* Interactive Live Map & Route Polyline */}
       <PublicTripMap
         trip={trip}
@@ -335,23 +366,27 @@ const TripCard = ({ trip, directions, liveLocation, sharingStopped }: TripCardPr
 
       {/* Details card */}
       <div className="bg-white rounded-2xl p-5 border border-black/5 flex flex-col gap-4">
-        <h2 className="text-sm font-bold text-[#1C1B1B] m-0">Journey Details</h2>
+        <h2 className="text-sm font-bold text-ink m-0">Journey Details</h2>
 
         <div className="flex flex-col gap-4">
           <DetailRow
             icon={<BusIcon />}
             label="Transport"
-            value={trip.vehicleType.charAt(0).toUpperCase() + trip.vehicleType.slice(1)}
+            value={
+              trip.vehicleType
+                ? trip.vehicleType.charAt(0).toUpperCase() + trip.vehicleType.slice(1)
+                : "—"
+            }
           />
           <DetailRow
             icon={<PinIcon />}
             label="Boarding Point"
-            value={trip.boardingPoint.name}
+            value={trip.boardingPoint?.name || trip.origin?.name || "—"}
           />
           <DetailRow
             icon={<PinIcon />}
             label="Drop-off Point"
-            value={trip.dropOffPoint.name}
+            value={trip.dropOffPoint?.name || trip.destination?.name || "—"}
           />
           <DetailRow
             icon={<FareIcon />}
@@ -370,11 +405,11 @@ const TripCard = ({ trip, directions, liveLocation, sharingStopped }: TripCardPr
 
       {/* Active live location card */}
       {trip.status === "active" && effectiveLocation && (
-        <div className="bg-[#005047] rounded-2xl p-5 flex flex-col gap-2 shadow-sm animate-in fade-in duration-200">
+        <div className="bg-brand-700 rounded-2xl p-5 flex flex-col gap-2 shadow-sm animate-in fade-in duration-200">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <span className="w-2 h-2 rounded-full bg-[#00C9A7] animate-pulse" />
-              <span className="text-xs font-bold text-[#79F7E3] uppercase tracking-wider">
+              <span className="w-2 h-2 rounded-full bg-brand-500 animate-pulse" />
+              <span className="text-xs font-bold text-brand-100">
                 Live Location {liveLocation ? "(Streaming)" : ""}
               </span>
             </div>
@@ -403,8 +438,8 @@ const TripCard = ({ trip, directions, liveLocation, sharingStopped }: TripCardPr
 
       {/* Completed notice */}
       {trip.status === "completed" && (
-        <div className="bg-[#F4F1EE] rounded-2xl p-4 text-center">
-          <p className="text-sm text-[#444748] m-0">
+        <div className="bg-surface rounded-2xl p-4 text-center">
+          <p className="text-sm text-ink-soft m-0">
             This trip has been completed. The commuter has arrived safely. 🎉
           </p>
         </div>
@@ -412,8 +447,8 @@ const TripCard = ({ trip, directions, liveLocation, sharingStopped }: TripCardPr
 
       {/* Footer branding */}
       <div className="text-center pt-2">
-        <p className="text-xs text-[#747878]">
-          Shared via <span className="font-bold text-[#005047]">Beyond The Bus Stop</span>
+        <p className="text-xs text-ink-muted">
+          Shared via <span className="font-bold text-brand-700">Beyond The Bus Stop</span>
         </p>
       </div>
     </div>
@@ -424,7 +459,7 @@ const TripCard = ({ trip, directions, liveLocation, sharingStopped }: TripCardPr
 
 const PublicTrip = () => {
   const { shareToken } = useParams<{ shareToken: string }>();
-  const { data: trip, isLoading, isError, error } = usePublicTrip(shareToken);
+  const { data: trip, isLoading, isError, error, refetch } = usePublicTrip(shareToken);
   const { data: directions } = useTripDirections(shareToken);
   const [liveLocation, setLiveLocation] = useState<{
     latitude: number;
@@ -432,20 +467,46 @@ const PublicTrip = () => {
     updatedAt: string;
   } | null>(null);
   const [sharingStopped, setSharingStopped] = useState(false);
+  const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>(() =>
+    getSocket().connected ? "connected" : "connecting"
+  );
+
+  // Keep latest refetch in a ref so the socket effect doesn't resubscribe
+  const refetchRef = useRef(refetch);
+  useEffect(() => {
+    refetchRef.current = refetch;
+  }, [refetch]);
 
   // ── Socket.IO Live Tracker Connection ──────────────────────────────────────
   useEffect(() => {
     if (!shareToken) return;
 
     const socket = getSocket();
-    if (!socket.connected) {
-      socket.connect();
-    }
 
-    // 1. Join room
-    socket.emit("joinTrip", shareToken);
+    // (Re)join the room on every connect — socket.io does not restore rooms on reconnect
+    const joinRoom = () => {
+      socket.emit("joinTrip", shareToken);
+    };
 
-    // 2. Receive location updates
+    const handleConnect = () => {
+      joinRoom();
+      setConnectionStatus("connected");
+      // Catch up on anything missed while disconnected (status changes, last location)
+      void refetchRef.current();
+    };
+
+    const handleDisconnect = () => {
+      setConnectionStatus(socket.active ? "reconnecting" : "lost");
+    };
+
+    const handleConnectError = () => {
+      setConnectionStatus(socket.active ? "reconnecting" : "lost");
+    };
+
+    const handleReconnectAttempt = () => setConnectionStatus("reconnecting");
+    const handleReconnectFailed = () => setConnectionStatus("lost");
+
+    // Receive location updates
     const handleLocationUpdated = (data: LocationUpdatedEvent) => {
       setLiveLocation({
         latitude: data.latitude,
@@ -455,27 +516,44 @@ const PublicTrip = () => {
       setSharingStopped(false);
     };
 
-    // 3. Handle stop location sharing
+    // Sharing stopped (usually the trip ended) — refetch so status/notice update
     const handleSharingStopped = () => {
       setSharingStopped(true);
+      void refetchRef.current();
     };
 
+    socket.on("connect", handleConnect);
+    socket.on("disconnect", handleDisconnect);
+    socket.on("connect_error", handleConnectError);
+    socket.io.on("reconnect_attempt", handleReconnectAttempt);
+    socket.io.on("reconnect_failed", handleReconnectFailed);
     socket.on("locationUpdated", handleLocationUpdated);
     socket.on("locationSharingStopped", handleSharingStopped);
 
+    if (socket.connected) {
+      joinRoom();
+    } else {
+      socket.connect();
+    }
+
     return () => {
+      socket.off("connect", handleConnect);
+      socket.off("disconnect", handleDisconnect);
+      socket.off("connect_error", handleConnectError);
+      socket.io.off("reconnect_attempt", handleReconnectAttempt);
+      socket.io.off("reconnect_failed", handleReconnectFailed);
       socket.off("locationUpdated", handleLocationUpdated);
       socket.off("locationSharingStopped", handleSharingStopped);
     };
   }, [shareToken]);
 
   return (
-    <div className="flex flex-col min-h-dvh bg-[#F5F5F0]">
+    <div className="flex flex-col min-h-dvh bg-surface">
 
       {/* Minimal header — no nav (public page, no auth) */}
-      <header className="w-full bg-[#005047] px-4 py-4 flex items-center gap-3">
+      <header className="w-full bg-brand-700 px-4 py-4 flex items-center gap-3">
         <div className="flex flex-col">
-          <span className="text-[10px] font-bold tracking-widest uppercase text-[#79F7E3]">
+          <span className="text-[10px] font-bold text-brand-100">
             Beyond The Bus Stop
           </span>
           <span className="text-sm font-bold text-white">Live Trip Tracker</span>
@@ -489,18 +567,18 @@ const PublicTrip = () => {
       >
         {isLoading && (
           <div className="flex flex-col items-center justify-center py-24 gap-4">
-            <div className="w-10 h-10 border-4 border-[#005047]/20 border-t-[#005047] rounded-full animate-spin" />
-            <p className="text-sm font-semibold text-[#1C1B1B]">Loading trip details…</p>
+            <div className="w-10 h-10 border-4 border-brand-700/20 border-t-brand-700 rounded-full animate-spin" />
+            <p className="text-sm font-semibold text-ink">Loading trip details…</p>
           </div>
         )}
 
         {isError && (
           <div className="flex flex-col items-center justify-center py-24 gap-3 text-center">
-            <div className="w-14 h-14 rounded-2xl bg-[#FCE8E6] flex items-center justify-center text-[#BA1A1A] text-2xl font-bold">
+            <div className="w-14 h-14 rounded-2xl bg-danger-50 flex items-center justify-center text-danger text-2xl font-bold">
               !
             </div>
-            <h2 className="text-base font-bold text-[#1C1B1B] m-0">Trip Not Found</h2>
-            <p className="text-xs text-[#747878] max-w-xs m-0">
+            <h2 className="text-base font-bold text-ink m-0">Trip Not Found</h2>
+            <p className="text-xs text-ink-muted max-w-xs m-0">
               {error?.message || "This trip link is invalid or has expired."}
             </p>
           </div>
@@ -512,6 +590,7 @@ const PublicTrip = () => {
             directions={directions}
             liveLocation={liveLocation}
             sharingStopped={sharingStopped}
+            connectionStatus={connectionStatus}
           />
         )}
       </main>

@@ -13,6 +13,7 @@ import {
 } from "../../components";
 import { useAuth } from "../../contexts/AuthContext";
 import { useRoutes } from "../../hooks/useRoutes";
+import { useSafeTimeout } from "../../hooks/useSubscription";
 import type { Route } from "../../types/routes";
 
 // ─── Component ─────────────────────────────────────────────────────────────────
@@ -33,9 +34,11 @@ const VendorRoutes = () => {
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
+  const scheduleToastClear = useSafeTimeout();
+
   const showToast = (msg: string) => {
     setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3500);
+    scheduleToastClear(() => setToastMessage(null), 3500);
   };
 
   // Live Query for all routes
@@ -45,7 +48,7 @@ const VendorRoutes = () => {
   const displayedRoutes = allRoutes;
 
   return (
-    <div className="flex flex-col min-h-dvh bg-[#FDFAF8]">
+    <div className="flex flex-col min-h-dvh bg-surface">
       {/* ── Navbar ───────────────────────────────────────────────────── */}
       <BottomNavBar items={isBusiness ? VENDOR_NAV_ITEMS : undefined} />
 
@@ -60,17 +63,17 @@ const VendorRoutes = () => {
           {/* Header & Status Tag */}
           <section className="flex flex-col gap-2">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold uppercase tracking-wider text-[#59DBC7]">
+              <span className="text-xs font-semibold text-brand-300">
                 Route Network
               </span>
-              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide bg-[#79F7E3]/30 text-[#005047]">
+              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-brand-100/30 text-brand-700">
                 {isBusiness ? "CORRIDOR OPERATOR" : "COMMUTER NETWORK"}
               </span>
             </div>
-            <h1 className="text-[#1C1B1B] text-xl sm:text-2xl font-semibold m-0">
+            <h1 className="text-ink text-xl sm:text-2xl font-semibold m-0">
               Transit Routes for {displayName}
             </h1>
-            <p className="text-[#444748] text-sm font-normal m-0">
+            <p className="text-ink-soft text-sm font-normal m-0">
               {isBusiness
                 ? "Create, update, and manage official transit corridors and fare estimates."
                 : "Explore verified community routes or create new transit corridors for fellow commuters."}
@@ -81,18 +84,18 @@ const VendorRoutes = () => {
           <section className="grid grid-cols-2 gap-3 sm:gap-4">
             <div className="bg-white p-4 rounded-xl shadow-xs border border-neutral-100 flex flex-col justify-between">
               <div className="flex items-center justify-between">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-[#444748]">
+                <span className="text-[10px] font-bold text-ink-soft">
                   Total Routes
                 </span>
-                <div className="w-7 h-7 rounded-lg bg-[#79F7E3]/20 flex items-center justify-center">
-                  <BarChart2 className="w-4 h-4 text-[#005047]" />
+                <div className="w-7 h-7 rounded-lg bg-brand-100/20 flex items-center justify-center">
+                  <BarChart2 className="w-4 h-4 text-brand-700" />
                 </div>
               </div>
               <div className="mt-3">
-                <span className="text-2xl font-bold text-[#1C1B1B]">
+                <span className="text-2xl font-bold text-ink">
                   {displayedRoutes.length}
                 </span>
-                <span className="block text-[11px] text-[#005047] font-medium mt-0.5">
+                <span className="block text-[11px] text-brand-700 font-medium mt-0.5">
                   Active in network
                 </span>
               </div>
@@ -100,21 +103,21 @@ const VendorRoutes = () => {
 
             <div className="bg-white p-4 rounded-xl shadow-xs border border-neutral-100 flex flex-col justify-between">
               <div className="flex items-center justify-between">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-[#444748]">
+                <span className="text-[10px] font-bold text-ink-soft">
                   Your Contributions
                 </span>
-                <div className="w-7 h-7 rounded-lg bg-[#FFC72C]/20 flex items-center justify-center">
-                  <Bus className="w-4 h-4 text-[#4A3B00]" />
+                <div className="w-7 h-7 rounded-lg bg-brand-600/20 flex items-center justify-center">
+                  <Bus className="w-4 h-4 text-brand-700" />
                 </div>
               </div>
               <div className="mt-3">
                 <div className="flex items-baseline gap-1">
-                  <span className="text-2xl font-bold text-[#1C1B1B]">
+                  <span className="text-2xl font-bold text-ink">
                     {userRoutes.length}
                   </span>
-                  <span className="text-xs text-[#444748]">created by you</span>
+                  <span className="text-xs text-ink-soft">created by you</span>
                 </div>
-                <span className="block text-[11px] text-[#444748] font-normal mt-0.5">
+                <span className="block text-[11px] text-ink-soft font-normal mt-0.5">
                   Verified routes
                 </span>
               </div>
@@ -152,7 +155,7 @@ const VendorRoutes = () => {
             </SectionLabel>
 
             {isLoading && (
-              <p className="text-[#444748] text-sm text-center py-8">
+              <p className="text-ink-soft text-sm text-center py-8">
                 Loading routes…
               </p>
             )}
@@ -165,7 +168,7 @@ const VendorRoutes = () => {
 
             {!isLoading && !isError && displayedRoutes.length === 0 && (
               <div className="bg-white rounded-xl p-8 text-center border border-neutral-100 flex flex-col items-center gap-3">
-                <p className="text-[#444748] text-sm m-0">
+                <p className="text-ink-soft text-sm m-0">
                   No transit routes created yet in the network.
                 </p>
                 <PrimaryButton

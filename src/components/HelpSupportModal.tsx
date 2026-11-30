@@ -1,10 +1,11 @@
-import { Phone, X, HelpCircle, Clock, ShieldCheck } from "lucide-react";
+import { Phone, Mail, X, HelpCircle, Clock, ShieldCheck } from "lucide-react";
 
-// ─── Support Constants ─────────────────────────────────────────────────────────
-
-export const SUPPORT_PHONE_NUMBER = "+18637589309";
-export const SUPPORT_PHONE_DISPLAY = "+1 863-758-9309";
-export const SUPPORT_TEL_HREF = "tel:+18637589309";
+import {
+  SUPPORT_PHONE_DISPLAY,
+  SUPPORT_TEL_HREF,
+  SUPPORT_EMAIL,
+  SUPPORT_MAILTO_HREF,
+} from "../lib/support";
 
 export interface HelpSupportModalProps {
   isOpen: boolean;
@@ -17,8 +18,8 @@ export interface HelpSupportModalProps {
 /**
  * HelpSupportModal
  *
- * Shared support modal providing real assistance details and a direct
- * tap-to-call action to +18637589309.
+ * Shared support modal providing assistance details and tap-to-call /
+ * email actions when VITE_SUPPORT_PHONE / VITE_SUPPORT_EMAIL are configured.
  */
 const HelpSupportModal = ({
   isOpen,
@@ -38,20 +39,20 @@ const HelpSupportModal = ({
       onClick={onClose}
     >
       <div
-        className="bg-[#F5F5F0] rounded-3xl max-w-sm sm:max-w-md w-full shadow-2xl flex flex-col overflow-hidden border border-black/10 animate-in fade-in zoom-in-95 duration-150 my-auto"
+        className="bg-surface rounded-3xl max-w-sm sm:max-w-md w-full shadow-2xl flex flex-col overflow-hidden border border-black/10 animate-in fade-in zoom-in-95 duration-150 my-auto"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
         <div className="flex items-center justify-between px-5 sm:px-6 py-4 bg-white border-b border-black/5 shrink-0">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-[#00C9A7]/15 flex items-center justify-center text-[#005047] shrink-0">
+            <div className="w-10 h-10 rounded-xl bg-brand-500/15 flex items-center justify-center text-brand-700 shrink-0">
               <HelpCircle className="w-5 h-5" />
             </div>
             <div>
-              <h3 id="help-modal-title" className="text-base font-bold text-[#1C1B1B] m-0">
+              <h3 id="help-modal-title" className="text-base font-bold text-ink m-0">
                 {title}
               </h3>
-              <p className="text-[11px] text-[#747878] m-0 mt-0.5">
+              <p className="text-[11px] text-ink-muted m-0 mt-0.5">
                 Support & Contact
               </p>
             </div>
@@ -68,17 +69,17 @@ const HelpSupportModal = ({
 
         {/* Content Body */}
         <div className="p-5 sm:p-6 flex flex-col gap-4">
-          <p className="text-xs sm:text-sm text-[#444748] m-0 leading-relaxed">
+          <p className="text-xs sm:text-sm text-ink-soft m-0 leading-relaxed">
             {subtitle}
           </p>
 
           {/* Key Information Cards */}
           <div className="flex flex-col gap-2.5 bg-white rounded-2xl p-4 border border-black/5">
             <div className="flex items-start gap-2.5">
-              <Clock className="w-4 h-4 text-[#005047] shrink-0 mt-0.5" />
+              <Clock className="w-4 h-4 text-brand-700 shrink-0 mt-0.5" />
               <div className="flex flex-col">
-                <span className="text-xs font-bold text-[#1C1B1B]">24/7 Assistance</span>
-                <span className="text-[11px] text-[#747878]">
+                <span className="text-xs font-bold text-ink">24/7 Assistance</span>
+                <span className="text-[11px] text-ink-muted">
                   {role === "vendor"
                     ? "Assistance with business listings, promotions, and billing."
                     : role === "commuter"
@@ -88,34 +89,57 @@ const HelpSupportModal = ({
               </div>
             </div>
 
-            <div className="h-px bg-neutral-100" />
+            {SUPPORT_TEL_HREF && (
+              <>
+                <div className="h-px bg-neutral-100" />
 
-            <div className="flex items-start gap-2.5">
-              <ShieldCheck className="w-4 h-4 text-[#005047] shrink-0 mt-0.5" />
-              <div className="flex flex-col">
-                <span className="text-xs font-bold text-[#1C1B1B]">Direct Phone Support</span>
-                <span className="text-[11px] text-[#747878]">
-                  Call our dedicated helpline directly from your phone.
-                </span>
-              </div>
-            </div>
+                <div className="flex items-start gap-2.5">
+                  <ShieldCheck className="w-4 h-4 text-brand-700 shrink-0 mt-0.5" />
+                  <div className="flex flex-col">
+                    <span className="text-xs font-bold text-ink">Direct Phone Support</span>
+                    <span className="text-[11px] text-ink-muted">
+                      Call our dedicated helpline directly from your phone.
+                    </span>
+                  </div>
+                </div>
+              </>
+            )}
           </div>
 
           {/* Tap-to-Call Primary Action */}
-          <a
-            href={SUPPORT_TEL_HREF}
-            id="support-call-link"
-            className="w-full flex items-center justify-center gap-2.5 py-3.5 px-4 rounded-xl bg-[#005047] text-white font-bold text-sm hover:bg-[#003B34] active:scale-[0.99] transition-all shadow-sm text-center"
-          >
-            <Phone className="w-4 h-4" />
-            <span>Call Support ({SUPPORT_PHONE_DISPLAY})</span>
-          </a>
+          {SUPPORT_TEL_HREF && (
+            <a
+              href={SUPPORT_TEL_HREF}
+              id="support-call-link"
+              className="w-full flex items-center justify-center gap-2.5 py-3.5 px-4 rounded-xl bg-ink text-white font-bold text-sm hover:bg-black active:scale-[0.99] transition-all shadow-sm text-center"
+            >
+              <Phone className="w-4 h-4" />
+              <span>Call Support ({SUPPORT_PHONE_DISPLAY})</span>
+            </a>
+          )}
+
+          {SUPPORT_MAILTO_HREF && (
+            <a
+              href={SUPPORT_MAILTO_HREF}
+              id="support-email-link"
+              className="w-full flex items-center justify-center gap-2.5 py-3 px-4 rounded-xl bg-white border border-brand-700/30 text-brand-700 font-bold text-sm hover:bg-brand-800/5 active:scale-[0.99] transition-all text-center"
+            >
+              <Mail className="w-4 h-4" />
+              <span>Email Support ({SUPPORT_EMAIL})</span>
+            </a>
+          )}
+
+          {!SUPPORT_TEL_HREF && !SUPPORT_MAILTO_HREF && (
+            <p className="text-[11px] text-ink-muted text-center m-0">
+              Support contact details are not available right now.
+            </p>
+          )}
 
           {/* Dismiss / Close Button */}
           <button
             type="button"
             onClick={onClose}
-            className="w-full py-2.5 px-4 rounded-xl border border-gray-200 text-xs font-semibold text-[#444748] hover:bg-gray-50 transition-colors"
+            className="w-full py-2.5 px-4 rounded-xl border border-gray-200 text-xs font-semibold text-ink-soft hover:bg-gray-50 transition-colors"
           >
             Close
           </button>

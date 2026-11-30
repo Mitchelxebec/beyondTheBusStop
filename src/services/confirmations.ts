@@ -13,7 +13,7 @@ export async function getRouteConfirmations(
   routeId: string
 ): Promise<GetRouteConfirmationsResponse> {
   const { data } = await api.get<GetRouteConfirmationsResponse>(
-    `/confirmations/routes/${routeId}`
+    `/confirmations/routes/${encodeURIComponent(routeId)}`
   );
   return data;
 }
@@ -24,7 +24,7 @@ export async function createConfirmation(
   payload: CreateConfirmationPayload
 ): Promise<CreateConfirmationResponse> {
   const { data } = await api.post<CreateConfirmationResponse>(
-    `/confirmations/${routeId}`,
+    `/confirmations/${encodeURIComponent(routeId)}`,
     {
       ...payload,
       routeId,
@@ -41,7 +41,7 @@ export async function updateConfirmation(
   payload: UpdateConfirmationPayload
 ): Promise<UpdateConfirmationResponse> {
   const { data } = await api.patch<UpdateConfirmationResponse>(
-    `/confirmations/${confirmationId}`,
+    `/confirmations/${encodeURIComponent(confirmationId)}`,
     payload
   );
   return data;
@@ -52,7 +52,7 @@ export async function deleteConfirmation(
   confirmationId: string
 ): Promise<DeleteConfirmationResponse> {
   const { data } = await api.delete<DeleteConfirmationResponse>(
-    `/confirmations/${confirmationId}`
+    `/confirmations/${encodeURIComponent(confirmationId)}`
   );
   return data;
 }

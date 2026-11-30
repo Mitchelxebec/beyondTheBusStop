@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Plus,
   MapPin,
@@ -21,14 +21,15 @@ import {
   VENDOR_NAV_ITEMS,
 } from "../../components";
 import { useAuth } from "../../contexts/AuthContext";
-import { getMyListings, deleteListing, type MyListing } from "../../services/listings";
+import { getMyListings, deleteListing, getListingCoords, type MyListing } from "../../services/listings";
+import { useSafeTimeout } from "../../hooks/useSubscription";
 import { getSubscriptionStatus } from "../../services/payment";
 import { useListingPerformance } from "../../hooks/useAnalytics";
 
 // ─── Skeleton ─────────────────────────────────────────────────────────────────
 
 const ListingSkeleton = () => (
-  <div className="bg-[#00C9A7]/20 rounded-2xl p-4 flex flex-col gap-3 animate-pulse">
+  <div className="bg-brand-500/20 rounded-2xl p-4 flex flex-col gap-3 animate-pulse">
     <div className="flex items-start justify-between">
       <div className="flex flex-col gap-1.5 flex-1">
         <div className="h-5 w-40 bg-white/50 rounded" />
@@ -48,7 +49,7 @@ const ListingSkeleton = () => (
     </div>
     <div className="flex gap-2">
       <div className="h-8 flex-1 bg-white/40 rounded-xl" />
-      <div className="h-8 flex-1 bg-[#F5B800]/40 rounded-xl" />
+      <div className="h-8 flex-1 bg-brand-600/40 rounded-xl" />
       <div className="h-8 flex-1 bg-white/40 rounded-xl" />
     </div>
   </div>
@@ -58,12 +59,12 @@ const ListingSkeleton = () => (
 
 const EmptyState = ({ onAdd }: { onAdd: () => void }) => (
   <div className="flex flex-col items-center gap-4 py-14 text-center bg-white rounded-2xl border border-gray-100 px-6">
-    <div className="w-16 h-16 rounded-2xl bg-[#F5F5F0] flex items-center justify-center">
-      <LayoutList className="w-8 h-8 text-[#A4A7A7]" />
+    <div className="w-16 h-16 rounded-2xl bg-surface flex items-center justify-center">
+      <LayoutList className="w-8 h-8 text-ink-faint" />
     </div>
     <div className="flex flex-col gap-1.5">
-      <p className="text-sm font-bold text-[#1C1B1B] m-0">No listings yet</p>
-      <p className="text-xs text-[#747878] m-0 leading-relaxed max-w-56">
+      <p className="text-sm font-bold text-ink m-0">No listings yet</p>
+      <p className="text-xs text-ink-muted m-0 leading-relaxed max-w-56">
         Create your first listing so commuters near transit hubs can find your business.
       </p>
     </div>
@@ -71,7 +72,7 @@ const EmptyState = ({ onAdd }: { onAdd: () => void }) => (
       type="button"
       id="empty-create-listing-btn"
       onClick={onAdd}
-      className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#F5B800] text-[#1C1B1B] font-semibold text-sm hover:bg-[#FFCA28] active:scale-[0.97] transition-all"
+      className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-ink text-white font-semibold text-sm hover:bg-black active:scale-[0.97] transition-all"
     >
       <Plus className="w-4 h-4" />
       Create Your First Listing
@@ -100,10 +101,13 @@ const ListingCard = ({
   onAnalytics,
   onDelete,
 }: ListingCardProps) => {
-  const locationLabel = `${listing.location.lat.toFixed(4)}, ${listing.location.lng.toFixed(4)}`;
+  const coords = getListingCoords(listing.location);
+  const locationLabel = coords
+    ? `${coords.lat.toFixed(4)}, ${coords.lng.toFixed(4)}`
+    : "Location not set";
 
   return (
-    <div className="bg-[#00C9A7] rounded-2xl p-4 flex flex-col gap-3">
+    <div className="bg-brand-500 rounded-2xl p-4 flex flex-col gap-3">
       {/* Card header row */}
       <div className="flex items-start justify-between gap-2">
         <div className="flex flex-col gap-0.5 flex-1 min-w-0">
@@ -116,7 +120,7 @@ const ListingCard = ({
           </div>
         </div>
         {/* LIVE badge */}
-        <span className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#00875A] text-white text-[10px] font-bold shrink-0">
+        <span className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-brand-600 text-white text-[10px] font-bold shrink-0">
           <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
           LIVE
         </span>
@@ -125,30 +129,30 @@ const ListingCard = ({
       {/* Stats chip — wired to real GET /api/analytics/listings response */}
       <div className="bg-white rounded-xl px-4 py-2.5 flex items-center justify-between">
         <div className="flex flex-col">
-          <span className="text-[10px] font-bold text-[#747878] uppercase tracking-wider">
+          <span className="text-[10px] font-bold text-ink-muted">
             Views (7D)
           </span>
-          <span className="text-lg font-extrabold text-[#1C1B1B]">
+          <span className="text-lg font-extrabold text-ink">
             {viewsCount.toLocaleString()}
           </span>
         </div>
 
         <div className="flex flex-col items-end">
-          <span className="text-[10px] font-bold text-[#747878] uppercase tracking-wider">
+          <span className="text-[10px] font-bold text-ink-muted">
             Status
           </span>
-          <span className="text-xs font-bold text-[#00875A] flex items-center gap-1 mt-0.5">
-            <span className="w-1.5 h-1.5 rounded-full bg-[#00875A] animate-pulse" />
+          <span className="text-xs font-bold text-brand-600 flex items-center gap-1 mt-0.5">
+            <span className="w-1.5 h-1.5 rounded-full bg-brand-600 animate-pulse" />
             Active
           </span>
         </div>
 
         {/* ── LEGACY SPEC (PRESERVED): Clicks Metric ──
         <div className="flex flex-col">
-          <span className="text-[10px] font-bold text-[#747878] uppercase tracking-wider">
+          <span className="text-[10px] font-bold text-ink-muted">
             Clicks
           </span>
-          <span className="text-lg font-extrabold text-[#1C1B1B]">--</span>
+          <span className="text-lg font-extrabold text-ink">--</span>
         </div>
         ──────────────────────────────────────────── */}
       </div>
@@ -165,8 +169,8 @@ const ListingCard = ({
             flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl
             text-xs font-semibold transition-all active:scale-[0.97] border
             ${isPremium
-              ? "bg-white text-[#1C1B1B] border-transparent hover:bg-gray-50"
-              : "bg-white/60 text-[#747878] border-white/30"
+              ? "bg-white text-ink border-transparent hover:bg-gray-50"
+              : "bg-white/60 text-ink-muted border-white/30"
             }
           `}
           aria-label={isPremium ? "Edit listing" : "Upgrade to edit listing"}
@@ -183,7 +187,7 @@ const ListingCard = ({
           type="button"
           id={`boost-listing-${listing._id}`}
           onClick={() => onBoost(listing._id)}
-          className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-semibold bg-[#F5B800] text-[#1C1B1B] hover:bg-[#FFCA28] active:scale-[0.97] transition-all"
+          className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-semibold bg-brand-600 text-white hover:bg-brand-800 active:scale-[0.97] transition-all"
           aria-label="Boost listing"
         >
           <Zap className="w-3.5 h-3.5" />
@@ -195,7 +199,7 @@ const ListingCard = ({
           type="button"
           id={`analytics-listing-${listing._id}`}
           onClick={() => onAnalytics(listing._id)}
-          className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-semibold bg-white text-[#1C1B1B] hover:bg-gray-50 active:scale-[0.97] transition-all"
+          className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-semibold bg-white text-ink hover:bg-gray-50 active:scale-[0.97] transition-all"
           aria-label="View analytics"
         >
           <BarChart2 className="w-3.5 h-3.5" />
@@ -210,8 +214,8 @@ const ListingCard = ({
           className={`
             w-9 flex items-center justify-center rounded-xl transition-all active:scale-[0.97] border
             ${isPremium
-              ? "bg-white/70 text-[#D32F2F] border-transparent hover:bg-white"
-              : "bg-white/40 text-[#747878] border-white/20"
+              ? "bg-white/70 text-danger border-transparent hover:bg-white"
+              : "bg-white/40 text-ink-muted border-white/20"
             }
           `}
           aria-label={isPremium ? "Delete listing" : "Upgrade to delete listing"}
@@ -248,26 +252,26 @@ const DeleteModal = ({ listingName, onConfirm, onCancel, isDeleting }: DeleteMod
       onClick={(e) => e.stopPropagation()}
     >
       <div className="flex items-center gap-3">
-        <div className="w-10 h-10 rounded-xl bg-[#FEF2F2] flex items-center justify-center shrink-0">
-          <Trash2 className="w-5 h-5 text-[#D32F2F]" />
+        <div className="w-10 h-10 rounded-xl bg-danger-50 flex items-center justify-center shrink-0">
+          <Trash2 className="w-5 h-5 text-danger" />
         </div>
         <div>
-          <h3 id="delete-modal-title" className="text-base font-bold text-[#1C1B1B] m-0">
+          <h3 id="delete-modal-title" className="text-base font-bold text-ink m-0">
             Delete Listing
           </h3>
-          <p className="text-xs text-[#747878] m-0 mt-0.5 truncate max-w-[200px]">
+          <p className="text-xs text-ink-muted m-0 mt-0.5 truncate max-w-[200px]">
             {listingName}
           </p>
         </div>
       </div>
-      <p className="text-sm text-[#444748] m-0 leading-relaxed">
+      <p className="text-sm text-ink-soft m-0 leading-relaxed">
         This listing will be permanently removed. Commuters will no longer see it near transit hubs.
       </p>
       <div className="flex gap-3">
         <button
           type="button"
           onClick={onCancel}
-          className="flex-1 py-2.5 rounded-xl border border-gray-200 text-sm font-semibold text-[#444748] hover:bg-gray-50 transition-colors"
+          className="flex-1 py-2.5 rounded-xl border border-gray-200 text-sm font-semibold text-ink-soft hover:bg-gray-50 transition-colors"
         >
           Cancel
         </button>
@@ -276,7 +280,7 @@ const DeleteModal = ({ listingName, onConfirm, onCancel, isDeleting }: DeleteMod
           id="confirm-delete-btn"
           onClick={onConfirm}
           disabled={isDeleting}
-          className="flex-1 py-2.5 rounded-xl bg-[#D32F2F] text-white text-sm font-semibold hover:bg-[#B71C1C] disabled:opacity-50 transition-colors flex items-center justify-center gap-2"
+          className="flex-1 py-2.5 rounded-xl bg-danger text-white text-sm font-semibold hover:bg-danger disabled:opacity-50 transition-colors flex items-center justify-center gap-2"
         >
           {isDeleting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
           Delete
@@ -314,10 +318,12 @@ const MyListings = () => {
   const [deleteTarget, setDeleteTarget] = useState<MyListing | null>(null);
   const [editingListing, setEditingListing] = useState<MyListing | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
+  const queryClient = useQueryClient();
+  const scheduleToastClear = useSafeTimeout();
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
-    setTimeout(() => setToastMsg(null), 3500);
+    scheduleToastClear(() => setToastMsg(null), 3500);
   };
 
   // ── Live: all my listings — GET /api/listings/my ─────────────────────────
@@ -396,7 +402,10 @@ const MyListings = () => {
       // Requires: protect + requireActiveSubscription middleware
       await deleteListing(deleteTarget._id);
       showToast("Listing deleted successfully.");
-      await refetch();
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["listings", "my"] }),
+        queryClient.invalidateQueries({ queryKey: ["vendor-analytics"] }),
+      ]);
     } catch {
       showToast("Failed to delete listing. Please try again.");
     } finally {
@@ -406,7 +415,7 @@ const MyListings = () => {
   };
 
   return (
-    <div className="flex flex-col min-h-dvh bg-[#F5F5F0]">
+    <div className="flex flex-col min-h-dvh bg-surface">
       {/* ── Navbar (untouched — VENDOR_NAV_ITEMS, no changes) ────────── */}
       <BottomNavBar items={VENDOR_NAV_ITEMS} />
 
@@ -422,10 +431,10 @@ const MyListings = () => {
           {/* ── Header ───────────────────────────────────────────────── */}
           <div className="flex items-center justify-between py-1">
             <div>
-              <h1 className="text-lg font-bold text-[#1C1B1B] m-0 leading-tight">
+              <h1 className="text-lg font-bold text-ink m-0 leading-tight">
                 My Listings
               </h1>
-              <p className="text-xs text-[#747878] m-0 mt-0.5">
+              <p className="text-xs text-ink-muted m-0 mt-0.5">
                 Manage your business presence
               </p>
             </div>
@@ -442,19 +451,19 @@ const MyListings = () => {
           {/* ── Error ─────────────────────────────────────────────────── */}
           {isError && (
             <div className="flex flex-col items-center gap-3 py-10 text-center bg-white rounded-2xl border border-gray-100 px-6">
-              <AlertCircle className="w-8 h-8 text-[#A4A7A7]" />
+              <AlertCircle className="w-8 h-8 text-ink-faint" />
               <div>
-                <p className="text-sm font-bold text-[#1C1B1B] m-0">
+                <p className="text-sm font-bold text-ink m-0">
                   Could not load listings
                 </p>
-                <p className="text-xs text-[#747878] m-0 mt-0.5">
+                <p className="text-xs text-ink-muted m-0 mt-0.5">
                   Check your connection and try again.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => void refetch()}
-                className="px-4 py-2 rounded-xl bg-[#F5B800] text-[#1C1B1B] text-sm font-semibold hover:bg-[#FFCA28] active:scale-[0.97] transition-all"
+                className="px-4 py-2 rounded-xl bg-brand-600 text-white text-sm font-semibold hover:bg-brand-800 active:scale-[0.97] transition-all"
               >
                 Retry
               </button>
@@ -499,7 +508,7 @@ const MyListings = () => {
         id="fab-create-listing"
         onClick={() => navigate("/vendor/create-listing")}
         aria-label="Create new listing"
-        className="fixed bottom-20 right-4 w-14 h-14 rounded-full bg-[#F5B800] text-[#1C1B1B] shadow-lg flex items-center justify-center hover:bg-[#FFCA28] active:scale-95 transition-all z-40"
+        className="fixed bottom-20 right-4 w-14 h-14 rounded-full bg-brand-600 text-white shadow-lg flex items-center justify-center hover:bg-brand-800 active:scale-95 transition-all z-40"
       >
         <Plus className="w-6 h-6" strokeWidth={2.5} />
       </button>
@@ -507,13 +516,14 @@ const MyListings = () => {
       {/* ── Edit Listing Modal ────────────────────────────────────────── */}
       {editingListing && (
         <EditListingModal
+          key={editingListing._id}
           listing={editingListing}
           isOpen={!!editingListing}
           onClose={() => setEditingListing(null)}
           onSuccess={() => {
             setEditingListing(null);
             showToast("Listing updated successfully!");
-            void refetch();
+            void queryClient.invalidateQueries({ queryKey: ["listings", "my"] });
           }}
         />
       )}

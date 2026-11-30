@@ -1,4 +1,5 @@
 import { io, Socket } from "socket.io-client";
+import { tokenStorage } from "./tokenStorage";
 
 // Determine the Socket.IO server URL based on API base URL
 const apiBase =
@@ -19,9 +20,23 @@ export function getSocket(): Socket {
       transports: ["websocket", "polling"],
       reconnectionAttempts: 5,
       reconnectionDelay: 1000,
+      // Send the auth token (if signed in) on every (re)connect so the backend
+      // can verify trip senders. Public viewers connect without a token.
+      // NOTE: the backend must enforce this for sendLocationUpdate/stopLocationSharing.
+      auth: (cb) => {
+        const token = tokenStorage.getToken();
+        cb(token ? { token } : {});
+      },
     });
   }
   return socketInstance;
+}
+
+/** Disconnects the singleton socket (e.g. when a sender leaves the share page). */
+export function disconnectSocket(): void {
+  if (socketInstance?.connected || socketInstance?.active) {
+    socketInstance.disconnect();
+  }
 }
 
 // ─── Socket Event Types ────────────────────────────────────────────────────────

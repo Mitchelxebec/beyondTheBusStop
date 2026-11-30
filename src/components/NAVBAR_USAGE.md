@@ -25,7 +25,7 @@ import { BottomNavBar } from "@/components";
 
 const CommuterPage = () => {
   return (
-    <div className="flex flex-col min-h-dvh bg-[#F5F5F0]">
+    <div className="flex flex-col min-h-dvh bg-surface">
       {/* Renders default Home, Routes, Share, Profile navigation */}
       <BottomNavBar />
 

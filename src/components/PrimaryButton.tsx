@@ -31,12 +31,12 @@ const PrimaryButton = ({
       type="button"
       className={`
         ${widthClass[width]}
-        bg-[#F5B800] text-[#1A1A1A] font-semibold text-sm
-        rounded-full py-3 px-8
+        h-12 bg-ink text-white font-medium text-[15px]
+        rounded-full px-7
         flex items-center justify-center gap-2
-        shadow-[0_2px_12px_rgba(245,184,0,0.35)]
-        hover:bg-[#FFCA28] active:scale-[0.97] active:shadow-none
-        transition-all duration-150
+        shadow-[0_10px_24px_-12px_rgba(17,24,39,0.7)]
+        hover:bg-black active:scale-[0.98] active:shadow-none
+        transition-[transform,background-color,box-shadow] duration-150
         disabled:opacity-40 disabled:cursor-not-allowed disabled:shadow-none
         ${className}
       `}

@@ -3,29 +3,37 @@
   <head>
     <meta charset="UTF-8" />
     <!--
-      viewport-fit=cover: content extends under the status bar notch/cutout.
-      This is required for the app to fill the full screen when installed as a PWA.
+      viewport-fit=cover lets the installed app use the full screen; the CSS
+      pads content with env(safe-area-inset-*) so nothing sits under the notch.
+      Pinch-zoom stays enabled (accessibility); iOS input zoom is prevented in
+      CSS by keeping form fields at 16px.
     -->
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>Beyond the Bus Stop</title>
+    <meta name="description" content="Fair danfo and keke fares, routes and a live confidence score for Lagos commuters." />
 
-    <!-- PWA Manifest -->
+    <!-- PWA -->
     <link rel="manifest" href="/manifest.json" />
-
-    <!-- Favicon -->
-    <link rel="icon" type="image/svg+xml" href="/btbsSVG.svg" />
-
-    <!-- Android / Chrome PWA -->
+    <meta name="theme-color" content="#FFFFFF" />
     <meta name="mobile-web-app-capable" content="yes" />
 
-    <!-- iOS PWA — forces fullscreen when launched from home screen -->
+    <!-- iOS home-screen app -->
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="apple-mobile-web-app-title" content="ByndBus" />
-    <link rel="apple-touch-icon" href="/btbsPNG.png" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="BTBS" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
 
-    <!-- Theme colour for Android Chrome address bar (hidden when installed) -->
-    <meta name="theme-color" content="#1A1A1A" />
+    <!-- Icons -->
+    <link rel="icon" type="image/svg+xml" href="/icons/icon.svg" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32.png" />
+
+    <!-- Font -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+    />
 
     <!-- Preconnect to API -->
     <link rel="preconnect" href="https://btbs-backend.onrender.com" />

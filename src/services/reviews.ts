@@ -14,7 +14,7 @@ import type {
 export async function getListingReviews(
   listingId: string
 ): Promise<GetReviewsResponse> {
-  const { data } = await api.get<GetReviewsResponse>(`/reviews/${listingId}`);
+  const { data } = await api.get<GetReviewsResponse>(`/reviews/${encodeURIComponent(listingId)}`);
   return data;
 }
 
@@ -30,7 +30,7 @@ export async function createReview(
   payload: CreateReviewPayload
 ): Promise<CreateReviewResponse> {
   const { data } = await api.post<CreateReviewResponse>(
-    `/reviews/${listingId}`,
+    `/reviews/${encodeURIComponent(listingId)}`,
     payload
   );
   return data;

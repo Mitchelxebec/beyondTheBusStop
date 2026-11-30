@@ -3,7 +3,13 @@ import { Camera, X, AlertCircle, Loader2, Building2, Tag } from "lucide-react";
 import PrimaryButton from "./PrimaryButton";
 import SecondaryButton from "./SecondaryButton";
 import LocationPickerMap from "./LocationPickerMap";
-import { updateListing, type MyListing } from "../services/listings";
+import {
+  getListingCoords,
+  updateListing,
+  uploadListingPhotos,
+  type MyListing,
+} from "../services/listings";
+import { IMAGE_ACCEPT_ATTR, partitionImageFiles } from "../lib/imageValidation";
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
 
@@ -17,6 +23,11 @@ interface PhotoPreview {
   previewUrl: string;
 }
 
+// LocationPickerMap's default centre (Lagos Island) — used to detect whether
+// the user actually placed a pin when the listing has no saved location.
+const DEFAULT_LAT = 6.455;
+const DEFAULT_LNG = 3.3841;
+
 export interface EditListingModalProps {
   listing: MyListing;
   isOpen: boolean;
@@ -29,7 +40,12 @@ export interface EditListingModalProps {
  *
  * Displays Business Name and Category as read-only profile properties.
  * Allows editing Description, Location (via draggable map), and Photos.
- * Submits updates to PUT /api/listings/:listingId via updateListing().
+ * New photos are uploaded via POST /api/listings/upload, then all URLs are
+ * submitted to PUT /api/listings/:listingId via updateListing().
+ *
+ * State is initialised from `listing` on mount — render with
+ * `key={listing._id}` so switching listings remounts the modal, while
+ * background refetches of the same listing don't wipe in-progress edits.
  */
 const EditListingModal = ({
   listing,
@@ -38,33 +54,34 @@ const EditListingModal = ({
   onSuccess,
 }: EditListingModalProps) => {
   // ── Form State (Pre-filled with listing data) ──────────────────────────────
-  const [description, setDescription] = useState(listing.description);
-  const [location, setLocation] = useState<{ lat: number; lng: number }>({
-    lat: listing.location.lat,
-    lng: listing.location.lng,
-  });
+  // Location may be missing or GeoJSON-shaped on older records.
+  const [initialCoords] = useState(() => getListingCoords(listing.location));
+  const [description, setDescription] = useState(listing.description ?? "");
+  const [location, setLocation] = useState<{ lat: number; lng: number } | null>(
+    initialCoords
+  );
   const [existingPhotos, setExistingPhotos] = useState<string[]>(
     listing.photoUrls ?? []
   );
   const [newPhotos, setNewPhotos] = useState<PhotoPreview[]>([]);
   const [errors, setErrors] = useState<FormErrors>({});
+  const [photoError, setPhotoError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Sync state whenever the target listing changes
+  // Revoke any remaining preview blob URLs on unmount.
+  const newPhotosRef = useRef<PhotoPreview[]>([]);
   useEffect(() => {
-    setDescription(listing.description);
-    setLocation({
-      lat: listing.location.lat,
-      lng: listing.location.lng,
-    });
-    setExistingPhotos(listing.photoUrls ?? []);
-    setNewPhotos([]);
-    setErrors({});
-    setSubmitError(null);
-  }, [listing]);
+    newPhotosRef.current = newPhotos;
+  }, [newPhotos]);
+  useEffect(
+    () => () => {
+      newPhotosRef.current.forEach((p) => URL.revokeObjectURL(p.previewUrl));
+    },
+    []
+  );
 
   if (!isOpen) return null;
 
@@ -79,18 +96,24 @@ const EditListingModal = ({
   // ── Photo Handling ──────────────────────────────────────────────────────────
   const handlePhotoSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? []);
+    if (fileInputRef.current) fileInputRef.current.value = "";
     if (!files.length) return;
 
-    const availableSlots = 5 - (existingPhotos.length + newPhotos.length);
-    if (availableSlots <= 0) return;
+    const { valid, error } = partitionImageFiles(files);
+    const availableSlots = Math.max(0, 5 - (existingPhotos.length + newPhotos.length));
+    const accepted = valid.slice(0, availableSlots);
+    setPhotoError(
+      error ?? (valid.length > availableSlots ? "You can have up to 5 photos." : null)
+    );
+    if (!accepted.length) return;
 
-    const newPreviews: PhotoPreview[] = files.slice(0, availableSlots).map((file) => ({
+    // Only create blob URLs for files we keep, so none are leaked.
+    const newPreviews: PhotoPreview[] = accepted.map((file) => ({
       file,
       previewUrl: URL.createObjectURL(file),
     }));
 
     setNewPhotos((prev) => [...prev, ...newPreviews]);
-    if (fileInputRef.current) fileInputRef.current.value = "";
   };
 
   const removeExistingPhoto = (index: number) => {
@@ -98,19 +121,22 @@ const EditListingModal = ({
   };
 
   const removeNewPhoto = (index: number) => {
-    setNewPhotos((prev) => {
-      const copy = [...prev];
-      URL.revokeObjectURL(copy[index].previewUrl);
-      copy.splice(index, 1);
-      return copy;
-    });
+    const target = newPhotos[index];
+    if (!target) return;
+    URL.revokeObjectURL(target.previewUrl);
+    setNewPhotos((prev) => prev.filter((p) => p !== target));
   };
 
   // ── Validation ──────────────────────────────────────────────────────────────
   const validate = (): boolean => {
     const newErrors: FormErrors = {};
 
-    if (!location || location.lat === undefined || location.lng === undefined) {
+    const pinnedDefaultOnly =
+      !initialCoords &&
+      !!location &&
+      Math.abs(location.lat - DEFAULT_LAT) <= 0.0001 &&
+      Math.abs(location.lng - DEFAULT_LNG) <= 0.0001;
+    if (!location || pinnedDefaultOnly) {
       newErrors.location = "Please set your business location on the map.";
     }
     if (!description.trim() || description.trim().length < 20) {
@@ -124,14 +150,21 @@ const EditListingModal = ({
   // ── Submit ──────────────────────────────────────────────────────────────────
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
     setSubmitError(null);
 
-    if (!validate()) return;
+    if (!validate() || !location) return;
 
     setIsSubmitting(true);
 
     try {
-      // Calls PUT /api/listings/:listingId (listing.routes.js:51-56, listing.controller.js:452-575)
+      // 1. Upload newly added photos first (POST /api/listings/upload)
+      let uploadedUrls: string[] = [];
+      if (newPhotos.length > 0) {
+        uploadedUrls = await uploadListingPhotos(newPhotos.map((p) => p.file));
+      }
+
+      // 2. Calls PUT /api/listings/:listingId (listing.routes.js:51-56, listing.controller.js:452-575)
       // Auth: protect + requireActiveSubscription
       await updateListing(listing._id, {
         description: description.trim(),
@@ -139,7 +172,7 @@ const EditListingModal = ({
           lat: location.lat,
           lng: location.lng,
         },
-        photoUrls: existingPhotos,
+        photoUrls: [...existingPhotos, ...uploadedUrls].slice(0, 5),
       });
 
       onSuccess();
@@ -165,7 +198,7 @@ const EditListingModal = ({
       onClick={onClose}
     >
       <div
-        className="bg-[#F5F5F0] rounded-3xl max-w-lg w-full max-h-[92vh] shadow-2xl flex flex-col overflow-hidden border border-black/10 animate-in fade-in zoom-in-95 duration-150 my-auto"
+        className="bg-surface rounded-3xl max-w-lg w-full max-h-[92vh] shadow-2xl flex flex-col overflow-hidden border border-black/10 animate-in fade-in zoom-in-95 duration-150 my-auto"
         onClick={(e) => e.stopPropagation()}
       >
         {/* ── Modal Header ─────────────────────────────────────────────────── */}
@@ -173,11 +206,11 @@ const EditListingModal = ({
           <div className="flex flex-col min-w-0">
             <h2
               id="edit-listing-modal-title"
-              className="text-base sm:text-lg font-bold text-[#1C1B1B] m-0 leading-tight"
+              className="text-base sm:text-lg font-bold text-ink m-0 leading-tight"
             >
               Edit Listing
             </h2>
-            <p className="text-[11px] text-[#747878] m-0 mt-0.5 truncate">
+            <p className="text-[11px] text-ink-muted m-0 mt-0.5 truncate">
               Update details for {listing.businessName}
             </p>
           </div>
@@ -216,36 +249,36 @@ const EditListingModal = ({
             {/* ── Read-Only Business Profile Info ─────────────────────────── */}
             <div className="bg-white rounded-2xl p-4 border border-black/5 shadow-xs flex flex-col gap-3">
               <div className="flex items-center justify-between">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-[#747878]">
+                <span className="text-[10px] font-bold text-ink-muted">
                   Business Profile Details
                 </span>
-                <span className="text-[10px] text-[#A4A7A7] font-medium">
+                <span className="text-[10px] text-ink-faint font-medium">
                   Read-only
                 </span>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-0.5">
                 {/* Business Name */}
-                <div className="flex items-start gap-2.5 bg-[#F5F5F0] rounded-xl p-3">
-                  <Building2 className="w-4 h-4 text-[#747878] shrink-0 mt-0.5" />
+                <div className="flex items-start gap-2.5 bg-surface rounded-xl p-3">
+                  <Building2 className="w-4 h-4 text-ink-muted shrink-0 mt-0.5" />
                   <div className="flex flex-col min-w-0">
-                    <span className="text-[10px] font-medium text-[#747878]">
+                    <span className="text-[10px] font-medium text-ink-muted">
                       Business Name
                     </span>
-                    <span className="text-sm font-bold text-[#1C1B1B] truncate">
+                    <span className="text-sm font-bold text-ink truncate">
                       {listing.businessName}
                     </span>
                   </div>
                 </div>
 
                 {/* Category */}
-                <div className="flex items-start gap-2.5 bg-[#F5F5F0] rounded-xl p-3">
-                  <Tag className="w-4 h-4 text-[#005047] shrink-0 mt-0.5" />
+                <div className="flex items-start gap-2.5 bg-surface rounded-xl p-3">
+                  <Tag className="w-4 h-4 text-brand-700 shrink-0 mt-0.5" />
                   <div className="flex flex-col min-w-0">
-                    <span className="text-[10px] font-medium text-[#747878]">
+                    <span className="text-[10px] font-medium text-ink-muted">
                       Category
                     </span>
-                    <span className="text-sm font-semibold text-[#005047] truncate">
+                    <span className="text-sm font-semibold text-brand-700 truncate">
                       {listing.category}
                     </span>
                   </div>
@@ -260,16 +293,18 @@ const EditListingModal = ({
               </label>
               <LocationPickerMap
                 onLocationChange={handleLocationChange}
-                initialCoords={{
-                  lat: listing.location.lat,
-                  lng: listing.location.lng,
-                }}
+                initialCoords={initialCoords ?? undefined}
               />
+              {!initialCoords && (
+                <p className="text-[11px] text-ink-muted px-1">
+                  This listing has no saved location — tap the map to set one.
+                </p>
+              )}
               {errors.location && (
                 <p className="text-xs text-red-500 px-1">{errors.location}</p>
               )}
               {location && (
-                <p className="text-[11px] text-[#747878] px-1">
+                <p className="text-[11px] text-ink-muted px-1">
                   Pin set at {location.lat.toFixed(5)}, {location.lng.toFixed(5)}
                 </p>
               )}
@@ -310,7 +345,7 @@ const EditListingModal = ({
                   className={`text-[11px] ${
                     description.length < 20 && description.length > 0
                       ? "text-red-400"
-                      : "text-[#747878]"
+                      : "text-ink-muted"
                   }`}
                 >
                   {description.length} / 20 min
@@ -323,7 +358,7 @@ const EditListingModal = ({
               <div className="flex items-center justify-between px-1">
                 <label className="text-sm font-medium text-gray-700">
                   Photos
-                  <span className="ml-1 text-xs font-normal text-[#747878]">
+                  <span className="ml-1 text-xs font-normal text-ink-muted">
                     ({totalPhotosCount}/5)
                   </span>
                 </label>
@@ -381,7 +416,7 @@ const EditListingModal = ({
                     <button
                       type="button"
                       onClick={() => fileInputRef.current?.click()}
-                      className="w-20 h-20 rounded-xl border-2 border-dashed border-gray-300 hover:border-[#F5B800] flex items-center justify-center text-gray-400 hover:text-[#F5B800] transition-colors"
+                      className="w-20 h-20 rounded-xl border-2 border-dashed border-gray-300 hover:border-brand-600 flex items-center justify-center text-gray-400 hover:text-brand-600 transition-colors"
                       aria-label="Add more photos"
                     >
                       <Camera className="w-5 h-5" aria-hidden="true" />
@@ -395,12 +430,12 @@ const EditListingModal = ({
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  className="w-full border-2 border-dashed border-gray-300 rounded-2xl py-6 flex flex-col items-center justify-center gap-1.5 hover:border-[#F5B800] hover:bg-yellow-50/30 transition-colors group"
+                  className="w-full border-2 border-dashed border-gray-300 rounded-2xl py-6 flex flex-col items-center justify-center gap-1.5 hover:border-brand-600 hover:bg-yellow-50/30 transition-colors group"
                   aria-label="Upload photos"
                 >
                   <div className="w-9 h-9 rounded-full bg-gray-100 group-hover:bg-yellow-100 flex items-center justify-center transition-colors">
                     <Camera
-                      className="w-4 h-4 text-gray-400 group-hover:text-[#F5B800] transition-colors"
+                      className="w-4 h-4 text-gray-400 group-hover:text-brand-600 transition-colors"
                       aria-hidden="true"
                     />
                   </div>
@@ -413,12 +448,15 @@ const EditListingModal = ({
               <input
                 ref={fileInputRef}
                 type="file"
-                accept="image/*"
+                accept={IMAGE_ACCEPT_ATTR}
                 multiple
                 className="sr-only"
                 aria-hidden="true"
                 onChange={handlePhotoSelect}
               />
+              {photoError && (
+                <p className="text-xs text-red-500 px-1">{photoError}</p>
+              )}
             </div>
           </form>
         </div>

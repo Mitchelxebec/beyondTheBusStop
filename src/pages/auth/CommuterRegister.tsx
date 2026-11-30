@@ -2,9 +2,9 @@ import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { useNavigate } from "react-router-dom";
-import { AppLogo, PrimaryButton, SecondaryButton, TextInput, Toast } from "../../components";
-import { GoogleIcon, EyeIcon, LockIcon, UserIcon, MailIcon, OrDivider, AuthShell } from "./_shared";
+import { useLocation, useNavigate } from "react-router-dom";
+import { PrimaryButton, TextInput } from "../../components";
+import { EyeIcon, LockIcon, UserIcon, MailIcon, AuthShell, AuthHeading } from "./_shared";
 import { useRegisterCommuter } from "../../hooks/useRegister";
 
 const schema = z.object({
@@ -16,18 +16,11 @@ type FormValues = z.infer<typeof schema>;
 
 const CommuterRegister = () => {
   const [showPassword, setShowPassword] = useState(false);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
   const navigate = useNavigate();
+  const location = useLocation();
+  const notice = (location.state as { notice?: string } | null)?.notice;
   const { mutate: doRegister, isPending, error } = useRegisterCommuter();
 
-  const showToast = (msg: string) => {
-    setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3000);
-  };
-
-  const handleGoogleClick = () => {
-    showToast("Google sign-in is coming soon.");
-  };
 
   const { register, handleSubmit, formState: { errors } } = useForm<FormValues>({
     resolver: zodResolver(schema),
@@ -37,16 +30,17 @@ const CommuterRegister = () => {
 
   return (
     <AuthShell>
-      <AppLogo size="sm" showWordmark />
+      {notice && (
+        <div role="status" className="w-full px-4 py-3 rounded-xl bg-brand-50 border border-brand-600/40 text-xs text-brand-700 font-medium text-center">
+          {notice}
+        </div>
+      )}
 
-      <div className="flex flex-col gap-1 text-center w-full">
-        <h1 className="text-xl font-bold text-gray-900">Join the Pulse</h1>
-        <p className="text-xs text-gray-500">Start your journey with real-time transit data.</p>
-      </div>
+      <AuthHeading title="Create your account" subtitle="Find fair fares and save your routes. It takes a minute." />
 
-      <form onSubmit={handleSubmit(onSubmit)} className="flex flex-col gap-3 w-full" noValidate>
+      <form onSubmit={handleSubmit(onSubmit)} className="flex w-full flex-col gap-4" noValidate>
         <TextInput
-          label="Full Name"
+          label="Full name"
           type="text"
           placeholder="Chidi Eze"
           leadingIcon={<UserIcon />}
@@ -55,7 +49,7 @@ const CommuterRegister = () => {
         />
 
         <TextInput
-          label="Email Address"
+          label="Email"
           type="email"
           inputMode="email"
           placeholder="hello@commuter.com"
@@ -74,7 +68,7 @@ const CommuterRegister = () => {
             <button type="button"
               aria-label={showPassword ? "Hide password" : "Show password"}
               onClick={() => setShowPassword(v => !v)}
-              className="text-gray-400 hover:text-gray-600 transition-colors">
+              className="text-ink-faint transition-colors hover:text-ink">
               <EyeIcon open={showPassword} />
             </button>
           }
@@ -82,33 +76,26 @@ const CommuterRegister = () => {
         />
 
         {error && (
-          <p role="alert" className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+          <p role="alert" className="rounded-xl border border-danger/20 bg-danger-50 px-4 py-3 text-sm text-danger">
             {error instanceof Error ? error.message : "Registration failed. Try again."}
           </p>
         )}
 
-        <div className="flex flex-col items-center gap-3 w-full">
+        <div className="mt-2 flex w-full flex-col items-center gap-3">
           <PrimaryButton width="full" type="submit" disabled={isPending}>
-            {isPending ? "Creating account…" : "Create Account"}
+            {isPending ? "Creating account…" : "Create account"}
           </PrimaryButton>
-
-          <OrDivider />
-
-          <SecondaryButton width="full" type="button" onClick={handleGoogleClick}>
-            <GoogleIcon /> Sign up with Google
-          </SecondaryButton>
         </div>
       </form>
 
-      <p className="text-xs text-gray-500 text-center">
+      <p className="text-center text-sm text-ink-muted">
         Already have an account?{" "}
-        <button type="button" onClick={() => navigate("/auth/commuter/login")}
-          className="text-[#00C9A7] font-semibold hover:underline">
+        <button type="button" onClick={() => navigate("/auth/login")}
+          className="font-semibold text-ink hover:underline">
           Log in
         </button>
       </p>
 
-      <Toast message={toastMessage} />
     </AuthShell>
   );
 };

@@ -22,12 +22,12 @@ const SecondaryButton = ({
       type="button"
       className={`
         ${widthClass[width]}
-        bg-white text-gray-800 font-medium text-sm
-        rounded-full py-3 px-8
-        border border-gray-200
+        h-12 bg-white text-ink font-medium text-[15px]
+        rounded-full px-7
+        border border-line
         flex items-center justify-center gap-2
-        hover:bg-gray-50 active:scale-[0.97]
-        transition-all duration-150
+        hover:border-ink-faint active:scale-[0.98]
+        transition-[transform,border-color] duration-150
         disabled:opacity-40 disabled:cursor-not-allowed
         ${className}
       `}

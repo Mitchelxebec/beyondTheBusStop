@@ -17,11 +17,41 @@ export interface MyListing {
   vendorId: string;
   profilePicture?: string | null;
   vendorAvatar?: string | null;
+  /** Boosted Placement is running: show first, clearly labelled */
+  sponsored?: boolean;
+  sponsoredLabel?: string | null;
   createdAt: string;
   updatedAt?: string;
 }
 
 export type PublicListing = MyListing;
+
+/**
+ * Safely reads {lat, lng} from a listing's location. The typed shape is
+ * { lat, lng }, but older/raw records may be missing a location or carry a
+ * GeoJSON Point ({ type: "Point", coordinates: [lng, lat] }). Returns null
+ * when no valid coordinates are present.
+ */
+export function getListingCoords(location: unknown): { lat: number; lng: number } | null {
+  if (!location || typeof location !== "object") return null;
+  const loc = location as {
+    lat?: unknown;
+    lng?: unknown;
+    coordinates?: unknown;
+  };
+  if (typeof loc.lat === "number" && typeof loc.lng === "number" &&
+      Number.isFinite(loc.lat) && Number.isFinite(loc.lng)) {
+    return { lat: loc.lat, lng: loc.lng };
+  }
+  if (Array.isArray(loc.coordinates) && loc.coordinates.length >= 2) {
+    const [lng, lat] = loc.coordinates as unknown[];
+    if (typeof lat === "number" && typeof lng === "number" &&
+        Number.isFinite(lat) && Number.isFinite(lng)) {
+      return { lat, lng };
+    }
+  }
+  return null;
+}
 
 export interface GetMyListingsResponse {
   success: boolean;
@@ -142,7 +172,7 @@ export async function updateListing(
   payload: UpdateListingPayload
 ): Promise<UpdateListingResponse> {
   const { data } = await api.put<UpdateListingResponse>(
-    `/listings/${listingId}`,
+    `/listings/${encodeURIComponent(listingId)}`,
     payload
   );
   return data;
@@ -155,7 +185,7 @@ export async function updateListing(
  */
 export async function deleteListing(listingId: string): Promise<{ success: boolean; message: string }> {
   const { data } = await api.delete<{ success: boolean; message: string }>(
-    `/listings/${listingId}`
+    `/listings/${encodeURIComponent(listingId)}`
   );
   return data;
 }
@@ -186,7 +216,7 @@ export async function getListingById(
   coords?: { lat?: number; lng?: number }
 ): Promise<GetSingleListingResponse> {
   const { data } = await api.get<GetSingleListingResponse>(
-    `/listings/${listingId}`,
+    `/listings/${encodeURIComponent(listingId)}`,
     {
       params: coords,
     }

@@ -1,6 +1,7 @@
 import { useState, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useToast } from "../../hooks/useToast";
 import {
   BottomNavBar,
   PageHeader,
@@ -67,7 +68,7 @@ const LogoutIcon = () => (
 );
 
 const CheckCircleBadge = () => (
-  <span className="inline-flex w-4.5 h-4.5 rounded-full bg-[#00875A] border border-white items-center justify-center text-white shadow-2xs shrink-0" aria-label="Verified commuter" title="Verified Commuter">
+  <span className="inline-flex w-4.5 h-4.5 rounded-full bg-brand-600 border border-white items-center justify-center text-white shadow-2xs shrink-0" aria-label="Verified commuter" title="Verified Commuter">
     <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
       <polyline points="20 6 9 17 4 12" />
     </svg>
@@ -87,25 +88,22 @@ const CommuterProfile = () => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { session, setSession, clearSession } = useAuth();
   const [activeModal, setActiveModal] = useState<string | null>(null);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const { toastMessage, showToast } = useToast();
   const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
 
-  const showToast = (msg: string) => {
-    setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3000);
-  };
-
   // ── Live: Profile data from GET /api/auth/profile ─────────────────────────
-  const { data: profileData } = useQuery({
+  const { data: profileData, isLoading: isProfileLoading } = useQuery({
     queryKey: ["profile"],
     queryFn: getProfile,
     enabled: !!session?.token,
   });
 
+  // No placeholder name: show a skeleton until the real name is known
   const userName =
     profileData?.data?.fullName ||
     session?.user?.fullName ||
-    "Tunde Bakare";
+    "";
+  const isNamePending = !userName && isProfileLoading;
 
   const profilePicture =
     profileData?.data?.profilePicture ||
@@ -113,7 +111,7 @@ const CommuterProfile = () => {
     null;
 
   // ── Real Saved Routes Count from LocalStorage Service ─────────────────────
-  const userId = session?.user?.id || (session?.user as any)?._id;
+  const userId = session?.user?.id || (session?.user as { _id?: string } | undefined)?._id;
   const savedRouteIds = getSavedRouteIds(userId);
   const savedRoutesCount = savedRouteIds.length;
 
@@ -167,13 +165,16 @@ const CommuterProfile = () => {
       });
       queryClient.invalidateQueries({ queryKey: ["profile"] });
       showToast("Profile picture updated successfully");
-    } catch (err: any) {
+    } catch (err: unknown) {
+      const e = err as {
+        response?: { data?: { message?: string } | string };
+        message?: string;
+      };
+      const data = e?.response?.data;
       const msg =
-        err?.response?.data?.message ||
-        (typeof err?.response?.data === "string" && !err.response.data.startsWith("<")
-          ? err.response.data
-          : null) ||
-        err?.message ||
+        (typeof data === "object" ? data?.message : undefined) ||
+        (typeof data === "string" && !data.startsWith("<") ? data : null) ||
+        e?.message ||
         "Failed to upload profile picture.";
       showToast(msg);
     } finally {
@@ -187,11 +188,11 @@ const CommuterProfile = () => {
   // Logout handler
   const handleLogout = () => {
     clearSession();
-    navigate("/auth/commuter/login", { replace: true });
+    navigate("/auth/login", { replace: true });
   };
 
   return (
-    <div className="flex flex-col min-h-dvh bg-[#FDFCFA] text-[#1C1B1B]">
+    <div className="flex flex-col min-h-dvh bg-surface text-ink">
       {/* 1 · Fixed Top Navigation Bar (Untouched per core rules) */}
       <BottomNavBar />
 
@@ -230,20 +231,22 @@ const CommuterProfile = () => {
                 className="hidden"
                 onChange={handleAvatarFileChange}
               />
-              <div className="w-24 h-24 rounded-full overflow-hidden border-2 border-white shadow-md bg-[#EBE8E7] flex items-center justify-center relative">
+              <div className="w-24 h-24 rounded-full overflow-hidden border-2 border-white shadow-md bg-line flex items-center justify-center relative">
                 {profilePicture ? (
                   <img
                     src={profilePicture}
-                    alt={userName}
+                    alt={userName || "Profile picture"}
                     className="w-full h-full object-cover"
                     onError={(e) => {
                       (e.target as HTMLElement).style.display = "none";
                     }}
                   />
-                ) : (
-                  <span className="text-2xl font-bold text-[#444748]">
+                ) : userName ? (
+                  <span className="text-2xl font-bold text-ink-soft">
                     {userName.charAt(0)}
                   </span>
+                ) : (
+                  <span className="w-full h-full bg-line animate-pulse" aria-hidden="true" />
                 )}
                 {isUploadingAvatar && (
                   <div className="absolute inset-0 bg-black/40 flex items-center justify-center">
@@ -258,7 +261,7 @@ const CommuterProfile = () => {
                 id="commuter-avatar-upload-btn"
                 onClick={() => fileInputRef.current?.click()}
                 disabled={isUploadingAvatar}
-                className="absolute bottom-0 right-0 w-7 h-7 rounded-full bg-[#005047] text-white border-2 border-white flex items-center justify-center shadow-md hover:bg-[#003831] active:scale-95 transition-all cursor-pointer z-10"
+                className="absolute bottom-0 right-0 w-7 h-7 rounded-full bg-brand-700 text-white border-2 border-white flex items-center justify-center shadow-md hover:bg-brand-800 active:scale-95 transition-all cursor-pointer z-10"
                 aria-label="Upload profile picture"
               >
                 {isUploadingAvatar ? (
@@ -274,16 +277,25 @@ const CommuterProfile = () => {
             <div className="flex items-center justify-center gap-2">
               <h1
                 id="profile-user-heading"
-                className="text-xl font-bold tracking-tight text-[#1C1B1B] m-0"
+                className="text-xl font-bold tracking-tight text-ink m-0"
               >
-                {userName}
+                {userName ? (
+                  userName
+                ) : (
+                  <span
+                    className={`inline-block h-6 w-36 rounded-md bg-line align-middle ${
+                      isNamePending ? "animate-pulse" : ""
+                    }`}
+                    aria-label={isNamePending ? "Loading name" : "Name unavailable"}
+                  />
+                )}
               </h1>
               <CheckCircleBadge />
               <button
                 type="button"
                 id="edit-profile-btn"
                 onClick={() => setActiveModal("Edit Profile")}
-                className="p-1.5 rounded-full text-[#747878] hover:text-[#005047] hover:bg-[#005047]/10 transition-colors cursor-pointer"
+                className="p-1.5 rounded-full text-ink-muted hover:text-brand-700 hover:bg-brand-800/10 transition-colors cursor-pointer"
                 aria-label="Edit Profile Name"
               >
                 <Edit2 className="w-3.5 h-3.5" />
@@ -297,17 +309,17 @@ const CommuterProfile = () => {
               type="button"
               id="profile-saved-routes-card"
               onClick={() => navigate("/saved-routes")}
-              className="w-full bg-[#F4F1EE] rounded-2xl p-4 sm:p-5 border border-black/5 shadow-2xs flex items-center justify-between hover:bg-[#EBE7E4] active:scale-[0.99] transition-all cursor-pointer text-left group"
+              className="w-full bg-surface rounded-2xl p-4 sm:p-5 border border-black/5 shadow-2xs flex items-center justify-between hover:bg-line active:scale-[0.99] transition-all cursor-pointer text-left group"
             >
               <div className="flex items-center gap-3.5">
-                <div className="w-12 h-12 rounded-xl bg-[#005047]/10 flex items-center justify-center text-[#005047] shrink-0 group-hover:scale-105 transition-transform">
+                <div className="w-12 h-12 rounded-xl bg-brand-700/10 flex items-center justify-center text-brand-700 shrink-0 group-hover:scale-105 transition-transform">
                   <BookmarkNavIcon />
                 </div>
                 <div className="flex flex-col">
-                  <span className="text-xs font-bold text-[#747878] uppercase tracking-wider">
+                  <span className="text-xs font-bold text-ink-muted">
                     Saved Routes
                   </span>
-                  <span className="text-sm font-semibold text-[#1C1B1B]">
+                  <span className="text-sm font-semibold text-ink">
                     {savedRoutesCount === 1
                       ? "1 route bookmarked"
                       : `${savedRoutesCount} routes bookmarked`}
@@ -315,10 +327,10 @@ const CommuterProfile = () => {
                 </div>
               </div>
               <div className="flex items-center gap-3">
-                <span className="text-2xl sm:text-3xl font-extrabold text-[#005047]">
+                <span className="text-2xl sm:text-3xl font-extrabold text-brand-700">
                   {savedRoutesCount}
                 </span>
-                <span className="text-[#A4A7A7] group-hover:text-[#1C1B1B] transition-colors">
+                <span className="text-ink-faint group-hover:text-ink transition-colors">
                   <ChevronRightIcon />
                 </span>
               </div>
@@ -334,22 +346,22 @@ const CommuterProfile = () => {
                 type="button"
                 id="menu-saved-routes"
                 onClick={() => navigate("/saved-routes")}
-                className="w-full flex items-center justify-between p-4 hover:bg-[#F9F8F6] transition-colors text-left group"
+                className="w-full flex items-center justify-between p-4 hover:bg-surface transition-colors text-left group"
               >
                 <div className="flex items-center gap-3.5">
-                  <div className="w-10 h-10 rounded-xl bg-[#F4F1EE] flex items-center justify-center text-[#444748] group-hover:text-[#1C1B1B] transition-colors">
+                  <div className="w-10 h-10 rounded-xl bg-surface flex items-center justify-center text-ink-soft group-hover:text-ink transition-colors">
                     <BookmarkNavIcon />
                   </div>
                   <div>
-                    <h2 className="text-sm sm:text-base font-semibold text-[#1C1B1B] m-0">
+                    <h2 className="text-sm sm:text-base font-semibold text-ink m-0">
                       Saved Routes
                     </h2>
-                    <p className="text-xs text-[#747878] m-0 mt-0.5">
+                    <p className="text-xs text-ink-muted m-0 mt-0.5">
                       Manage your daily commutes
                     </p>
                   </div>
                 </div>
-                <span className="text-[#A4A7A7] group-hover:text-[#1C1B1B] transition-colors">
+                <span className="text-ink-faint group-hover:text-ink transition-colors">
                   <ChevronRightIcon />
                 </span>
               </button>
@@ -359,22 +371,22 @@ const CommuterProfile = () => {
                 type="button"
                 id="menu-notifications"
                 onClick={() => setActiveModal("Notifications & Alerts")}
-                className="w-full flex items-center justify-between p-4 hover:bg-[#F9F8F6] transition-colors text-left group"
+                className="w-full flex items-center justify-between p-4 hover:bg-surface transition-colors text-left group"
               >
                 <div className="flex items-center gap-3.5">
-                  <div className="w-10 h-10 rounded-xl bg-[#F4F1EE] flex items-center justify-center text-[#444748] group-hover:text-[#1C1B1B] transition-colors">
+                  <div className="w-10 h-10 rounded-xl bg-surface flex items-center justify-center text-ink-soft group-hover:text-ink transition-colors">
                     <BellMenuIcon />
                   </div>
                   <div>
-                    <h2 className="text-sm sm:text-base font-semibold text-[#1C1B1B] m-0">
+                    <h2 className="text-sm sm:text-base font-semibold text-ink m-0">
                       Notifications
                     </h2>
-                    <p className="text-xs text-[#747878] m-0 mt-0.5">
+                    <p className="text-xs text-ink-muted m-0 mt-0.5">
                       Alerts and delay updates
                     </p>
                   </div>
                 </div>
-                <span className="text-[#A4A7A7] group-hover:text-[#1C1B1B] transition-colors">
+                <span className="text-ink-faint group-hover:text-ink transition-colors">
                   <ChevronRightIcon />
                 </span>
               </button>
@@ -384,22 +396,22 @@ const CommuterProfile = () => {
                 type="button"
                 id="menu-settings"
                 onClick={() => setActiveModal("Account Settings")}
-                className="w-full flex items-center justify-between p-4 hover:bg-[#F9F8F6] transition-colors text-left group"
+                className="w-full flex items-center justify-between p-4 hover:bg-surface transition-colors text-left group"
               >
                 <div className="flex items-center gap-3.5">
-                  <div className="w-10 h-10 rounded-xl bg-[#F4F1EE] flex items-center justify-center text-[#444748] group-hover:text-[#1C1B1B] transition-colors">
+                  <div className="w-10 h-10 rounded-xl bg-surface flex items-center justify-center text-ink-soft group-hover:text-ink transition-colors">
                     <SettingsIcon />
                   </div>
                   <div>
-                    <h2 className="text-sm sm:text-base font-semibold text-[#1C1B1B] m-0">
+                    <h2 className="text-sm sm:text-base font-semibold text-ink m-0">
                       Settings
                     </h2>
-                    <p className="text-xs text-[#747878] m-0 mt-0.5">
+                    <p className="text-xs text-ink-muted m-0 mt-0.5">
                       App preferences and account
                     </p>
                   </div>
                 </div>
-                <span className="text-[#A4A7A7] group-hover:text-[#1C1B1B] transition-colors">
+                <span className="text-ink-faint group-hover:text-ink transition-colors">
                   <ChevronRightIcon />
                 </span>
               </button>
@@ -409,22 +421,22 @@ const CommuterProfile = () => {
                 type="button"
                 id="menu-help"
                 onClick={() => setActiveModal("Help & Support Center")}
-                className="w-full flex items-center justify-between p-4 hover:bg-[#F9F8F6] transition-colors text-left group"
+                className="w-full flex items-center justify-between p-4 hover:bg-surface transition-colors text-left group"
               >
                 <div className="flex items-center gap-3.5">
-                  <div className="w-10 h-10 rounded-xl bg-[#F4F1EE] flex items-center justify-center text-[#444748] group-hover:text-[#1C1B1B] transition-colors">
+                  <div className="w-10 h-10 rounded-xl bg-surface flex items-center justify-center text-ink-soft group-hover:text-ink transition-colors">
                     <HelpIcon />
                   </div>
                   <div>
-                    <h2 className="text-sm sm:text-base font-semibold text-[#1C1B1B] m-0">
+                    <h2 className="text-sm sm:text-base font-semibold text-ink m-0">
                       Help & Support
                     </h2>
-                    <p className="text-xs text-[#747878] m-0 mt-0.5">
+                    <p className="text-xs text-ink-muted m-0 mt-0.5">
                       FAQs and contact us
                     </p>
                   </div>
                 </div>
-                <span className="text-[#A4A7A7] group-hover:text-[#1C1B1B] transition-colors">
+                <span className="text-ink-faint group-hover:text-ink transition-colors">
                   <ChevronRightIcon />
                 </span>
               </button>
@@ -438,27 +450,27 @@ const CommuterProfile = () => {
               type="button"
               id="vendors-dashboard-btn"
               onClick={() => showToast("Vendor signup and merchant portal onboarding are coming soon!")}
-              className="w-full flex items-center justify-between p-4 sm:p-5 rounded-2xl bg-[#FFF4D6] border border-[#FFC72C]/40 text-[#1C1B1B] shadow-xs hover:bg-[#FFECC0] active:scale-[0.99] transition-all text-left group cursor-pointer"
+              className="w-full flex items-center justify-between p-4 sm:p-5 rounded-2xl bg-brand-50 border border-brand-600/40 text-ink shadow-xs hover:bg-brand-100 active:scale-[0.99] transition-all text-left group cursor-pointer"
             >
               <div className="flex items-center gap-3.5">
-                <div className="w-11 h-11 rounded-xl bg-[#4A3B00] text-[#FFC72C] flex items-center justify-center shrink-0">
+                <div className="w-11 h-11 rounded-xl bg-brand-700 text-brand-600 flex items-center justify-center shrink-0">
                   <StorefrontIcon />
                 </div>
                 <div>
                   <div className="flex items-center gap-2">
-                    <h2 className="text-base font-bold text-[#1C1B1B] m-0">
+                    <h2 className="text-base font-bold text-ink m-0">
                       Vendors Dashboard
                     </h2>
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wide bg-[#FFC72C] text-[#4A3B00]">
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-brand-600 text-brand-700">
                       Coming Soon
                     </span>
                   </div>
-                  <p className="text-xs sm:text-sm text-[#747878] font-normal m-0 mt-0.5">
+                  <p className="text-xs sm:text-sm text-ink-muted font-normal m-0 mt-0.5">
                     Vendor signup coming soon — manage transit corridor listings
                   </p>
                 </div>
               </div>
-              <div className="w-8 h-8 rounded-full bg-[#EAE7E4] text-[#444748] flex items-center justify-center shrink-0 group-hover:bg-[#DFDCD8] transition-colors">
+              <div className="w-8 h-8 rounded-full bg-line text-ink-soft flex items-center justify-center shrink-0 group-hover:bg-line transition-colors">
                 <ChevronRightIcon />
               </div>
             </button>
@@ -470,7 +482,7 @@ const CommuterProfile = () => {
               type="button"
               id="logout-btn"
               onClick={handleLogout}
-              className="w-full flex items-center justify-center gap-2.5 py-3.5 px-4 rounded-xl bg-white border border-[#E05252]/20 text-[#D32F2F] font-bold text-sm hover:bg-[#FEECEC] active:scale-[0.99] transition-all shadow-sm"
+              className="w-full flex items-center justify-center gap-2.5 py-3.5 px-4 rounded-xl bg-white border border-danger/20 text-danger font-bold text-sm hover:bg-danger-50 active:scale-[0.99] transition-all shadow-sm"
             >
               <LogoutIcon />
               <span>Log Out</span>
@@ -512,16 +524,16 @@ const CommuterProfile = () => {
             className="bg-white rounded-2xl p-6 max-w-sm w-full shadow-xl border border-black/10 flex flex-col gap-4 animate-in fade-in zoom-in-95 duration-150"
             onClick={(e) => e.stopPropagation()}
           >
-            <h3 className="text-lg font-bold text-[#1C1B1B] m-0">
+            <h3 className="text-lg font-bold text-ink m-0">
               {activeModal}
             </h3>
-            <p className="text-sm text-[#444748] m-0">
+            <p className="text-sm text-ink-soft m-0">
               This section is configured and ready for live user preferences when the backend configuration service is connected.
             </p>
             <button
               type="button"
               onClick={() => setActiveModal(null)}
-              className="w-full py-2.5 px-4 rounded-xl bg-[#1C1B1B] text-white font-medium text-sm hover:bg-black transition-colors"
+              className="w-full py-2.5 px-4 rounded-xl bg-ink text-white font-medium text-sm hover:bg-black transition-colors"
             >
               Dismiss
             </button>

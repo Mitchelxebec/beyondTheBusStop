@@ -1,5 +1,5 @@
 import { api } from "../lib/axios";
-import { getPublicListings } from "./listings";
+import { getPublicListings, type PublicListing } from "./listings";
 
 export interface NearbyPlace {
   placeId: string;
@@ -16,6 +16,8 @@ export interface NearbyPlace {
   openNow?: boolean | null;
   types: string[];
   category?: "hospital" | "police" | "market" | "vendor";
+  /** Paid Boosted Placement (vendors only) */
+  sponsored?: boolean;
   imageUrl?: string | null;
   profilePicture?: string | null;
 }
@@ -127,7 +129,7 @@ export interface ReverseGeocodeResult {
   name: string;
   latitude: number;
   longitude: number;
-  addressComponents?: any[];
+  addressComponents?: Array<Record<string, unknown>>;
   types?: string[];
 }
 
@@ -249,41 +251,79 @@ export const LAGOS_COORDINATES: Record<string, { lat: number; lng: number }> = {
   marina: { lat: 6.4519, lng: 3.3905 },
 };
 
+/** Minimum input length before we attempt any name → coordinate match. */
+const MIN_RESOLVE_INPUT_LENGTH = 3;
+
+const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * Finds the best LAGOS_COORDINATES entry for a name: exact match first, then the
+ * longest key that appears in the name as a whole word / phrase. Never matches
+ * on very short input and never does the reverse (key contains input) match.
+ */
+function matchKnownLocation(cleanName: string): { lat: number; lng: number } | null {
+  if (cleanName.length < MIN_RESOLVE_INPUT_LENGTH) return null;
+  if (LAGOS_COORDINATES[cleanName]) return LAGOS_COORDINATES[cleanName];
+
+  let best: { key: string; coords: { lat: number; lng: number } } | null = null;
+  for (const [key, coords] of Object.entries(LAGOS_COORDINATES)) {
+    // Skip tiny keys (e.g. "vi") for partial matching — they only match exactly
+    if (key.length < MIN_RESOLVE_INPUT_LENGTH) continue;
+    const wholeWord = new RegExp(`(^|[^a-z0-9])${escapeRegExp(key)}($|[^a-z0-9])`);
+    if (wholeWord.test(cleanName) && (!best || key.length > best.key.length)) {
+      best = { key, coords };
+    }
+  }
+  return best?.coords ?? null;
+}
+
 /**
  * Resolve coordinates for a location string (e.g. "Ikeja", "Oshodi Interchange").
+ * Returns null when the location cannot be resolved — callers must handle this
+ * instead of silently plotting a default point.
  */
 export async function resolveCoordinates(
   name: string
-): Promise<{ lat: number; lng: number }> {
-  if (!name) return { lat: 6.5244, lng: 3.3792 };
+): Promise<{ lat: number; lng: number } | null> {
+  const cleanName = (name ?? "").toLowerCase().trim().replace(/\s+/g, " ");
+  if (cleanName.length < MIN_RESOLVE_INPUT_LENGTH) return null;
 
-  const cleanName = name.toLowerCase().trim();
-
-  // 1. Direct dictionary match
-  for (const [key, coords] of Object.entries(LAGOS_COORDINATES)) {
-    if (cleanName.includes(key) || key.includes(cleanName)) {
-      return coords;
-    }
-  }
+  // 1. Dictionary match (exact, then longest whole-word key)
+  const known = matchKnownLocation(cleanName);
+  if (known) return known;
 
   // 2. Try live backend place search (reads places array from backend response)
   try {
     const { data } = await api.get<LocationSearchResponse>("/locations/search", {
-      params: { q: name },
+      params: { q: name.trim() },
     });
     const items = data.places ?? data.results;
     if (items && items.length > 0) {
       const loc = items[0].location;
-      if (loc.latitude && loc.longitude) {
+      if (
+        loc &&
+        typeof loc.latitude === "number" &&
+        typeof loc.longitude === "number" &&
+        Number.isFinite(loc.latitude) &&
+        Number.isFinite(loc.longitude)
+      ) {
         return { lat: loc.latitude, lng: loc.longitude };
       }
     }
-  } catch {
-    // Graceful fallback on network/backend failure
+  } catch (error) {
+    console.warn("[resolveCoordinates] Lookup failed:", error);
   }
 
-  // Default to central Lagos
-  return { lat: 6.5244, lng: 3.3792 };
+  return null;
+}
+
+/** Converts a distance to kilometres, honouring the unit ("m" / "km"). */
+export function distanceInKm(distance?: number, unit?: string): number {
+  if (typeof distance !== "number" || !Number.isFinite(distance)) return Number.POSITIVE_INFINITY;
+  const u = (unit ?? "km").trim().toLowerCase();
+  return u === "m" || u === "meter" || u === "meters" || u === "metre" || u === "metres"
+    ? distance / 1000
+    : distance;
 }
 
 /**
@@ -293,67 +333,73 @@ export async function resolveCoordinates(
 export async function getNearbyPlaces(
   lat: number,
   lng: number,
-  type: "hospital" | "police"
+  type: "hospital" | "police" | "market"
 ): Promise<NearbySearchResponse> {
-  try {
-    const { data } = await api.get<{
-      success?: boolean;
-      type?: string;
-      count?: number;
-      places?: Array<{
-        placeId: string;
-        name: string;
-        address: string;
-        location?: {
-          latitude?: number;
-          longitude?: number;
-          lat?: number;
-          lng?: number;
-        };
-        distance?: number;
-        distanceUnit?: string;
-        rating?: number | null;
-        userRatingsTotal?: number;
-        openNow?: boolean | null;
-        types?: string[];
-        category?: "hospital" | "police" | "market" | "vendor";
-      }>;
-    }>("/locations/nearby", {
-      params: { lat, lng, type },
-    });
-
-    const rawPlaces = data.places || [];
-    const normalizedPlaces: NearbyPlace[] = rawPlaces.map((p) => {
-      const latitude = p.location?.latitude ?? p.location?.lat ?? 0;
-      const longitude = p.location?.longitude ?? p.location?.lng ?? 0;
-      return {
-        placeId: p.placeId,
-        name: p.name,
-        address: p.address,
-        location: {
-          lat: latitude,
-          lng: longitude,
-        },
-        distance: p.distance ?? 0,
-        distanceUnit: p.distanceUnit ?? "km",
-        rating: p.rating ?? null,
-        userRatingsTotal: p.userRatingsTotal ?? 0,
-        openNow: p.openNow ?? null,
-        types: p.types ?? [],
-        category: p.category ?? type,
+  // Errors propagate so callers (getMergedNearbyEssentials) can tell failure from "no results".
+  const { data } = await api.get<{
+    success?: boolean;
+    type?: string;
+    count?: number;
+    places?: Array<{
+      placeId: string;
+      name: string;
+      address: string;
+      location?: {
+        latitude?: number;
+        longitude?: number;
+        lat?: number;
+        lng?: number;
       };
-    });
+      distance?: number;
+      distanceUnit?: string;
+      rating?: number | null;
+      userRatingsTotal?: number;
+      openNow?: boolean | null;
+      types?: string[];
+      category?: "hospital" | "police" | "market" | "vendor";
+    }>;
+  }>("/locations/nearby", {
+    params: { lat, lng, type },
+  });
 
-    return {
-      success: data.success ?? true,
-      type: data.type ?? type,
-      count: normalizedPlaces.length,
-      places: normalizedPlaces,
-    };
-  } catch {
-    // If nearby endpoint errors or key is unavailable, return empty list gracefully
-    return { success: false, type, count: 0, places: [] };
+  const rawPlaces = data.places || [];
+  const normalizedPlaces: NearbyPlace[] = [];
+  for (const p of rawPlaces) {
+    const latitude = p.location?.latitude ?? p.location?.lat;
+    const longitude = p.location?.longitude ?? p.location?.lng;
+    // Skip places without usable coordinates instead of plotting them at (0,0)
+    if (
+      typeof latitude !== "number" ||
+      typeof longitude !== "number" ||
+      !Number.isFinite(latitude) ||
+      !Number.isFinite(longitude)
+    ) {
+      continue;
+    }
+    normalizedPlaces.push({
+      placeId: p.placeId,
+      name: p.name,
+      address: p.address,
+      location: {
+        lat: latitude,
+        lng: longitude,
+      },
+      distance: p.distance ?? 0,
+      distanceUnit: p.distanceUnit ?? "km",
+      rating: p.rating ?? null,
+      userRatingsTotal: p.userRatingsTotal ?? 0,
+      openNow: p.openNow ?? null,
+      types: p.types ?? [],
+      category: p.category ?? type,
+    });
   }
+
+  return {
+    success: data.success ?? true,
+    type: data.type ?? type,
+    count: normalizedPlaces.length,
+    places: normalizedPlaces,
+  };
 }
 
 /**
@@ -380,17 +426,36 @@ export function calculateHaversineDistanceKm(
   return earthRadius * c;
 }
 
+/** Radius (km) around each corridor end to look for vendor listings. */
+const CORRIDOR_VENDOR_RADIUS_KM = 10;
+
 /**
- * Fetches live public listings across all vendors from GET /api/listings
- * and computes client-side proximity to the route corridor's origin and destination.
+ * Fetches vendor listings near the route corridor's origin and destination
+ * (GET /api/listings?lat&lng&radius, geo-filtered server-side) and computes
+ * each vendor's distance to the nearer end.
  */
 export async function getLiveCorridorVendors(
   originCoords: { lat: number; lng: number },
   destCoords: { lat: number; lng: number }
 ): Promise<NearbyPlace[]> {
   try {
-    const res = await getPublicListings();
-    const listings = res.listings || [];
+    const sameEnds =
+      originCoords.lat === destCoords.lat && originCoords.lng === destCoords.lng;
+
+    const responses = await Promise.all(
+      (sameEnds ? [originCoords] : [originCoords, destCoords]).map((c) =>
+        getPublicListings({ lat: c.lat, lng: c.lng, radius: CORRIDOR_VENDOR_RADIUS_KM })
+      )
+    );
+
+    // Merge both ends, de-duplicating listings near both
+    const byId = new Map<string, PublicListing>();
+    for (const res of responses) {
+      for (const item of res.listings || []) {
+        if (item?._id && !byId.has(item._id)) byId.set(item._id, item);
+      }
+    }
+    const listings = [...byId.values()];
 
     const vendorPlaces: NearbyPlace[] = [];
 
@@ -439,6 +504,7 @@ export async function getLiveCorridorVendors(
         openNow: true,
         types: ["vendor", item.category || "retail"],
         category: "vendor",
+        sponsored: Boolean(item.sponsored),
         imageUrl: vendorImage,
         profilePicture: item.profilePicture || null,
       });
@@ -447,7 +513,7 @@ export async function getLiveCorridorVendors(
     return vendorPlaces;
   } catch (error) {
     console.warn("[getLiveCorridorVendors] Failed to fetch live vendor listings:", error);
-    return [];
+    throw error;
   }
 }
 
@@ -504,51 +570,71 @@ export async function getMergedNearbyEssentials(
   originCoords: { lat: number; lng: number },
   destCoords: { lat: number; lng: number }
 ): Promise<NearbyPlace[]> {
-  const types: Array<"hospital" | "police"> = [
+  const types: Array<"hospital" | "police" | "market"> = [
     "hospital",
     "police",
+    "market",
   ];
 
-  try {
-    const originPromises = types.map((t) =>
-      getNearbyPlaces(originCoords.lat, originCoords.lng, t).then((res) =>
-        (res.places || []).map((p) => ({ ...p, category: t }))
-      )
+  const originPromises = types.map((t) =>
+    getNearbyPlaces(originCoords.lat, originCoords.lng, t).then((res) =>
+      (res.places || []).map((p) => ({ ...p, category: t }))
+    )
+  );
+
+  const destPromises = types.map((t) =>
+    getNearbyPlaces(destCoords.lat, destCoords.lng, t).then((res) =>
+      (res.places || []).map((p) => ({ ...p, category: t }))
+    )
+  );
+
+  const vendorsPromise = getLiveCorridorVendors(originCoords, destCoords);
+
+  // Keep whatever categories succeed; only fail if every request failed
+  const settled = await Promise.allSettled([
+    ...originPromises,
+    ...destPromises,
+    vendorsPromise,
+  ]);
+
+  const fulfilled = settled.filter(
+    (r): r is PromiseFulfilledResult<NearbyPlace[]> => r.status === "fulfilled"
+  );
+  if (fulfilled.length === 0) {
+    const firstError = settled.find(
+      (r): r is PromiseRejectedResult => r.status === "rejected"
     );
-
-    const destPromises = types.map((t) =>
-      getNearbyPlaces(destCoords.lat, destCoords.lng, t).then((res) =>
-        (res.places || []).map((p) => ({ ...p, category: t }))
-      )
-    );
-
-    const vendorsPromise = getLiveCorridorVendors(originCoords, destCoords);
-
-    const results = await Promise.all([
-      ...originPromises,
-      ...destPromises,
-      vendorsPromise,
-    ]);
-    const flattened = results.flat();
-
-    // Deduplicate by placeId
-    const seen = new Set<string>();
-    const deduplicated: NearbyPlace[] = [];
-
-    for (const place of flattened) {
-      if (!place || !place.placeId) continue;
-      if (!seen.has(place.placeId)) {
-        seen.add(place.placeId);
-        deduplicated.push(place);
-      }
-    }
-
-    // Sort closest -> farthest
-    deduplicated.sort((a, b) => (a.distance || 0) - (b.distance || 0));
-
-    return deduplicated;
-  } catch (error) {
-    console.warn("[NearbyEssentials] Error fetching places:", error);
-    return [];
+    console.warn("[NearbyEssentials] All nearby requests failed:", firstError?.reason);
+    throw firstError?.reason instanceof Error
+      ? firstError.reason
+      : new Error("Could not load nearby essentials.");
   }
+  settled.forEach((r) => {
+    if (r.status === "rejected") {
+      console.warn("[NearbyEssentials] A nearby request failed:", r.reason);
+    }
+  });
+
+  const flattened = fulfilled.flatMap((r) => r.value);
+
+  // Deduplicate by placeId
+  const seen = new Set<string>();
+  const deduplicated: NearbyPlace[] = [];
+
+  for (const place of flattened) {
+    if (!place || !place.placeId) continue;
+    if (!seen.has(place.placeId)) {
+      seen.add(place.placeId);
+      deduplicated.push(place);
+    }
+  }
+
+  // Sort closest -> farthest (normalising m vs km); sponsored vendors first
+  deduplicated.sort(
+    (a, b) =>
+      Number(Boolean(b.sponsored)) - Number(Boolean(a.sponsored)) ||
+      distanceInKm(a.distance, a.distanceUnit) - distanceInKm(b.distance, b.distanceUnit)
+  );
+
+  return deduplicated;
 }

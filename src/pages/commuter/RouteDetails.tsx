@@ -1,5 +1,5 @@
-import { useState, useEffect } from "react";
-import { useParams, useNavigate } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { useParams, useNavigate, useLocation, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Share2,
@@ -28,17 +28,15 @@ import {
 } from "../../components";
 import RouteMap from "../../components/RouteMap";
 import { useAuth } from "../../contexts/AuthContext";
-import { useRouteById, ROUTE_QUERY_KEYS } from "../../hooks/useRoutes";
+import { useRouteById, useRouteCoordinates, ROUTE_QUERY_KEYS } from "../../hooks/useRoutes";
+import { useToast } from "../../hooks/useToast";
 import { getRoutePlaceName, formatFareRange, formatTimeAgo, normalizeRoute, type Route } from "../../types/routes";
 import {
   isRouteSaved,
   saveRouteId,
   removeRouteId,
 } from "../../services/savedRoutes";
-import {
-  resolveCoordinates,
-  getMergedNearbyEssentials,
-} from "../../services/locations";
+import { getMergedNearbyEssentials } from "../../services/locations";
 import {
   getSessionConfirmed,
   recordSessionConfirmed,
@@ -58,6 +56,18 @@ const RouteDetails = () => {
   const queryClient = useQueryClient();
   const { session } = useAuth();
   const isBusiness = session?.role === "business";
+  const location = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  // Anyone can view a route; confirming, reporting, saving and sharing need an
+  // account. Send guests to log in and bring them straight back here.
+  const requireLogin = (action: () => void) => () => {
+    if (session) {
+      action();
+      return;
+    }
+    navigate(`/auth/login?return=${encodeURIComponent(location.pathname + location.search)}`);
+  };
 
   // ── 1. Fetch Route Details from Live Backend ────────────────────────────────
   const {
@@ -77,82 +87,87 @@ const RouteDetails = () => {
   // ── Saved Route (Bookmark) State ────────────────────────────────────────────
   const userId = session?.user?._id || session?.user?.id;
   const routeIdToTrack = route?._id || id;
-  const [isSaved, setIsSaved] = useState<boolean>(() => isRouteSaved(routeIdToTrack, userId));
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (routeIdToTrack) {
-      setIsSaved(isRouteSaved(routeIdToTrack, userId));
-    }
-  }, [routeIdToTrack, userId]);
+  // Re-read saved state whenever the route/user changes (adjusted during render)
+  const saveKey = `${routeIdToTrack ?? ""}|${userId ?? ""}`;
+  const [savedState, setSavedState] = useState(() => ({
+    key: saveKey,
+    saved: isRouteSaved(routeIdToTrack, userId),
+  }));
+  if (savedState.key !== saveKey) {
+    setSavedState({ key: saveKey, saved: isRouteSaved(routeIdToTrack, userId) });
+  }
+  const isSaved = savedState.saved;
+  const { toastMessage, showToast } = useToast();
 
   const handleToggleSave = () => {
     if (!routeIdToTrack) return;
     if (isSaved) {
       removeRouteId(routeIdToTrack, userId);
-      setIsSaved(false);
-      setToastMessage("Route removed from saved list");
+      setSavedState({ key: saveKey, saved: false });
+      showToast("Route removed from saved list");
     } else {
       saveRouteId(routeIdToTrack, userId);
-      setIsSaved(true);
-      setToastMessage("Route bookmarked to saved routes");
+      setSavedState({ key: saveKey, saved: true });
+      showToast("Route bookmarked to saved routes");
     }
-    setTimeout(() => setToastMessage(null), 3000);
   };
 
   const [isReportModalOpen, setIsReportModalOpen] = useState(false);
   const [isConfirmModalOpen, setIsConfirmModalOpen] = useState(false);
-  const [isSessionConfirmed, setIsSessionConfirmed] = useState<boolean>(() =>
-    getSessionConfirmed(routeIdToTrack)
-  );
+  const [confirmedRouteId, setConfirmedRouteId] = useState<string | null>(null);
+  const isSessionConfirmed =
+    Boolean(routeIdToTrack) &&
+    (confirmedRouteId === routeIdToTrack || getSessionConfirmed(routeIdToTrack));
 
+  // Opened from the "How much did you pay?" notification: show the confirm form
+  const wantsConfirm = searchParams.get("confirm") === "1";
   useEffect(() => {
-    if (routeIdToTrack) {
-      setIsSessionConfirmed(getSessionConfirmed(routeIdToTrack));
+    if (wantsConfirm && route && !session) {
+      navigate(`/auth/login?return=${encodeURIComponent(location.pathname + location.search)}`);
     }
-  }, [routeIdToTrack]);
-
-  // ── 2. Coordinates Resolution for Origin & Destination ──────────────────────
-  const [coords, setCoords] = useState<{
-    origin: { lat: number; lng: number };
-    dest: { lat: number; lng: number };
-  }>({
-    origin: { lat: 6.5538, lng: 3.3552 },
-    dest: { lat: 6.6018, lng: 3.3515 },
-  });
-
-  useEffect(() => {
-    let isMounted = true;
-    if (originName || destName) {
-      Promise.all([
-        resolveCoordinates(originName || "Oshodi"),
-        resolveCoordinates(destName || "Ikeja"),
-      ]).then(([oCoords, dCoords]) => {
-        if (isMounted) {
-          setCoords({ origin: oCoords, dest: dCoords });
-        }
-      });
+  }, [wantsConfirm, route, session, navigate, location.pathname, location.search]);
+  const showConfirmModal = isConfirmModalOpen || (wantsConfirm && Boolean(route) && Boolean(session));
+  const closeConfirmModal = () => {
+    setIsConfirmModalOpen(false);
+    if (wantsConfirm) {
+      setSearchParams((params) => {
+        params.delete("confirm");
+        return params;
+      }, { replace: true });
     }
-    return () => {
-      isMounted = false;
-    };
-  }, [originName, destName]);
+  };
+
+  // ── 2. Coordinates for Origin & Destination ─────────────────────────────────
+  // Prefer the route's stored lat/lng; fall back to a name lookup. Null until known.
+  const coords = useRouteCoordinates(route);
+  const hasCoords = Boolean(coords.origin && coords.dest);
 
   // ── 3. Live Nearby Essentials Query (Concurrent Origin & Destination + Live Vendors) ─
-  const { data: liveNearbyPlaces = [], isLoading: isNearbyLoading } = useQuery({
-    queryKey: ["nearby-essentials", coords.origin.lat, coords.origin.lng, coords.dest.lat, coords.dest.lng],
-    queryFn: () => getMergedNearbyEssentials(coords.origin, coords.dest),
-    enabled: Boolean(coords.origin.lat && coords.dest.lat),
+  const {
+    data: liveNearbyPlaces = [],
+    isLoading: isNearbyLoading,
+    isError: isNearbyError,
+    refetch: refetchNearby,
+  } = useQuery({
+    queryKey: [
+      "nearby-essentials",
+      coords.origin?.lat,
+      coords.origin?.lng,
+      coords.dest?.lat,
+      coords.dest?.lng,
+    ],
+    queryFn: () => getMergedNearbyEssentials(coords.origin!, coords.dest!),
+    enabled: hasCoords,
   });
 
   // ── 4. Loading & Error States ───────────────────────────────────────────────
   if (isRouteLoading) {
     return (
-      <div className="flex flex-col min-h-dvh bg-[#FDFAF8]">
+      <div className="flex flex-col min-h-dvh bg-surface">
         <BottomNavBar items={isBusiness ? VENDOR_NAV_ITEMS : undefined} />
         <main className="flex-1 w-full mx-auto pt-16 px-4 max-w-xl flex flex-col items-center justify-center py-24 gap-4">
-          <div className="w-10 h-10 border-4 border-[#005047]/20 border-t-[#005047] rounded-full animate-spin" />
-          <p className="text-sm font-semibold text-[#1C1B1B]">Loading route corridor details…</p>
+          <div className="w-10 h-10 border-4 border-brand-700/20 border-t-brand-700 rounded-full animate-spin" />
+          <p className="text-sm font-semibold text-ink">Loading route corridor details…</p>
         </main>
       </div>
     );
@@ -160,14 +175,14 @@ const RouteDetails = () => {
 
   if (isRouteError || !route) {
     return (
-      <div className="flex flex-col min-h-dvh bg-[#FDFAF8]">
+      <div className="flex flex-col min-h-dvh bg-surface">
         <BottomNavBar items={isBusiness ? VENDOR_NAV_ITEMS : undefined} />
         <main className="flex-1 w-full mx-auto pt-16 px-4 max-w-xl flex flex-col items-center justify-center py-24 gap-4 text-center">
-          <div className="w-14 h-14 rounded-2xl bg-[#FCE8E6] flex items-center justify-center text-[#BA1A1A]">
+          <div className="w-14 h-14 rounded-2xl bg-danger-50 flex items-center justify-center text-danger">
             <X className="w-6 h-6" />
           </div>
-          <h2 className="text-lg font-bold text-[#1C1B1B] m-0">Route Not Found</h2>
-          <p className="text-xs text-[#747878] max-w-xs m-0">
+          <h2 className="text-lg font-bold text-ink m-0">Route Not Found</h2>
+          <p className="text-xs text-ink-muted max-w-xs m-0">
             {routeError?.message || "The requested route corridor could not be loaded or may have been removed."}
           </p>
           <div className="pt-2">
@@ -189,7 +204,7 @@ const RouteDetails = () => {
 
   // ── 6. Render Full Route Details ────────────────────────────────────────────
   return (
-    <div className="flex flex-col min-h-dvh bg-[#FDFAF8] text-[#1C1B1B]">
+    <div className="flex flex-col min-h-dvh bg-surface text-ink">
       {/* ── Fixed Top Navigation Bar ──────────────────────────────────────── */}
       <BottomNavBar items={isBusiness ? VENDOR_NAV_ITEMS : undefined} />
 
@@ -216,37 +231,37 @@ const RouteDetails = () => {
                 <button
                   type="button"
                   id="toggle-save-route-btn"
-                  onClick={handleToggleSave}
+                  onClick={requireLogin(handleToggleSave)}
                   className={`w-9 h-9 rounded-xl border flex items-center justify-center transition-all active:scale-95 shadow-2xs cursor-pointer ${
                     isSaved
-                      ? "bg-[#FFF8E6] border-[#FFC72C]/80 text-[#B88A00]"
-                      : "bg-white border-neutral-200 text-[#747878] hover:text-[#1C1B1B] hover:bg-neutral-50"
+                      ? "bg-brand-50 border-brand-600/80 text-brand-700"
+                      : "bg-white border-neutral-200 text-ink-muted hover:text-ink hover:bg-neutral-50"
                   }`}
                   aria-label={isSaved ? "Remove from saved routes" : "Save this route"}
                   title={isSaved ? "Saved in bookmarks" : "Save route"}
                 >
                   <Bookmark
                     className={`w-4 h-4 transition-transform ${
-                      isSaved ? "fill-[#FFC72C] text-[#B88A00] scale-105" : "text-[#747878]"
+                      isSaved ? "fill-brand-600 text-brand-700 scale-105" : "text-ink-muted"
                     }`}
                   />
                 </button>
 
                 <button
                   type="button"
-                  onClick={() => navigate("/share", {
+                  onClick={requireLogin(() => navigate("/share", {
                     state: {
                       origin: originName,
                       destination: destName,
                       fare: formatFareRange(route.fareLow, route.fareHigh),
                       routeId: route._id,
                     }
-                  })}
-                  className="w-9 h-9 rounded-xl bg-white border border-neutral-200 flex items-center justify-center text-[#1C1B1B] hover:bg-neutral-50 transition-colors shadow-2xs"
+                  }))}
+                  className="w-9 h-9 rounded-xl bg-white border border-neutral-200 flex items-center justify-center text-ink hover:bg-neutral-50 transition-colors shadow-2xs"
                   aria-label="Share trip details"
                   title="Share Trip"
                 >
-                  <Share2 className="w-4 h-4 text-[#005047]" />
+                  <Share2 className="w-4 h-4 text-brand-700" />
                 </button>
               </div>
             }
@@ -254,15 +269,23 @@ const RouteDetails = () => {
 
           {/* 1 · Live Leaflet Map Visualizer (OpenStreetMap — fully functional) */}
           <section aria-label="Route corridor map" className="flex flex-col gap-2">
-            <RouteMap
-              originName={originName}
-              destinationName={destName}
-              boardingPointName={boardingName}
-              dropOffPointName={dropOffName}
-              originCoords={coords.origin}
-              destinationCoords={coords.dest}
-              vehicleType={route.vehicleType}
-            />
+            {coords.origin && coords.dest ? (
+              <RouteMap
+                originName={originName}
+                destinationName={destName}
+                boardingPointName={boardingName}
+                dropOffPointName={dropOffName}
+                originCoords={coords.origin}
+                destinationCoords={coords.dest}
+                vehicleType={route.vehicleType}
+              />
+            ) : (
+              <div className="w-full h-64 sm:h-72 rounded-2xl border border-black/8 bg-line flex items-center justify-center text-xs text-ink-muted text-center px-6">
+                {coords.isResolving
+                  ? "Locating route on the map…"
+                  : "We couldn't place this route on the map yet."}
+              </div>
+            )}
           </section>
 
           {/* 2 · Corridor Overview & Fares Bento Card ─────────────────────── */}
@@ -273,64 +296,64 @@ const RouteDetails = () => {
             {/* Origin -> Destination Header */}
             <div className="flex flex-col gap-1.5 border-b border-neutral-100 pb-3.5">
               <div className="flex items-center justify-between">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-[#59DBC7]">
+                <span className="text-[10px] font-bold text-brand-300">
                   Verified Transit Corridor
                 </span>
                 <ConfidenceBadge level={route.confidenceLevel} />
               </div>
-              <h1 id="corridor-summary-heading" className="text-xl sm:text-2xl font-bold text-[#1C1B1B] m-0 flex items-center gap-2 flex-wrap">
+              <h1 id="corridor-summary-heading" className="text-xl sm:text-2xl font-bold text-ink m-0 flex items-center gap-2 flex-wrap">
                 <span>{originName}</span>
-                <ArrowRight className="w-5 h-5 text-[#C4C7C7] shrink-0" aria-hidden="true" />
+                <ArrowRight className="w-5 h-5 text-ink-faint shrink-0" aria-hidden="true" />
                 <span>{destName}</span>
               </h1>
               {route.createdAt && (
-                <div className="flex items-center gap-1.5 text-xs text-[#747878] mt-0.5">
-                  <Clock className="w-3.5 h-3.5 text-[#005047]" />
+                <div className="flex items-center gap-1.5 text-xs text-ink-muted mt-0.5">
+                  <Clock className="w-3.5 h-3.5 text-brand-700" />
                   <span>Added {formatTimeAgo(route.createdAt)}</span>
                 </div>
               )}
             </div>
 
             {/* Fare & Mode Key Metrics Grid */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 bg-[#F9F8F6] p-3.5 rounded-xl border border-black/5">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 bg-surface p-3.5 rounded-xl border border-black/5">
               {/* Metric 1: Fare Range */}
               <div className="flex flex-col">
-                <span className="text-[10px] uppercase font-bold text-[#747878] flex items-center gap-1">
-                  <Coins className="w-3 h-3 text-[#FFC72C]" /> Estimated Fare
+                <span className="text-[10px] font-bold text-ink-muted flex items-center gap-1">
+                  <Coins className="w-3 h-3 text-brand-600" /> Estimated Fare
                 </span>
-                <span className="text-base sm:text-lg font-black text-[#1C1B1B]">
+                <span className="text-base sm:text-lg font-black text-ink">
                   {formatFareRange(route.fareLow, route.fareHigh)}
                 </span>
-                <span className="text-[10px] text-[#747878]">Standard fare window</span>
+                <span className="text-[10px] text-ink-muted">Standard fare window</span>
               </div>
 
               {/* Metric 2: Average Confirmed Fare */}
               <div className="flex flex-col border-l border-neutral-200/80 pl-3">
-                <span className="text-[10px] uppercase font-bold text-[#747878] flex items-center gap-1">
-                  <TrendingUp className="w-3 h-3 text-[#005047]" /> Avg. Confirmed
+                <span className="text-[10px] font-bold text-ink-muted flex items-center gap-1">
+                  <TrendingUp className="w-3 h-3 text-brand-700" /> Avg. Confirmed
                 </span>
-                <span className="text-base sm:text-lg font-black text-[#005047]">
+                <span className="text-base sm:text-lg font-black text-brand-700">
                   {typeof route.averageFare === "number"
                     ? `₦${route.averageFare.toLocaleString()}`
                     : typeof route.fareLow === "number" && typeof route.fareHigh === "number"
                     ? `₦${Math.round((route.fareLow + route.fareHigh) / 2).toLocaleString()}`
                     : "—"}
                 </span>
-                <span className="text-[10px] text-[#005047] font-medium">
+                <span className="text-[10px] text-brand-700 font-medium">
                   {route.totalConfirmations ? `${route.totalConfirmations} confirmations` : "Community verified"}
                 </span>
               </div>
 
               {/* Metric 3: Transit Mode */}
               <div className="col-span-2 sm:col-span-1 flex flex-col sm:border-l sm:border-neutral-200/80 sm:pl-3 pt-2 sm:pt-0 border-t sm:border-t-0 border-neutral-200/60">
-                <span className="text-[10px] uppercase font-bold text-[#747878]">
+                <span className="text-[10px] font-bold text-ink-muted">
                   Transit Vehicle
                 </span>
-                <span className="text-sm sm:text-base font-bold text-[#1C1B1B] capitalize flex items-center gap-1.5 mt-0.5">
-                  <span className="w-2 h-2 rounded-full bg-[#00C9A7]" />
+                <span className="text-sm sm:text-base font-bold text-ink capitalize flex items-center gap-1.5 mt-0.5">
+                  <span className="w-2 h-2 rounded-full bg-brand-500" />
                   {route.vehicleType}
                 </span>
-                <span className="text-[10px] text-[#747878]">Corridor fleet</span>
+                <span className="text-[10px] text-ink-muted">Corridor fleet</span>
               </div>
             </div>
           </section>
@@ -342,31 +365,31 @@ const RouteDetails = () => {
           >
             <div className="flex items-start justify-between gap-3">
               <div className="flex flex-col gap-1">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-[#005047]">
+                <span className="text-[10px] font-bold text-brand-700">
                   Community Reliability
                 </span>
-                <h2 id="confirm-route-section-heading" className="text-base font-bold text-[#1C1B1B] m-0">
+                <h2 id="confirm-route-section-heading" className="text-base font-bold text-ink m-0">
                   Help other commuters
                 </h2>
-                <p className="text-xs text-[#747878] m-0 leading-relaxed">
+                <p className="text-xs text-ink-muted m-0 leading-relaxed">
                   Did you use this route recently? Confirm the fare and your experience to keep corridor information accurate.
                 </p>
               </div>
-              <div className="w-10 h-10 rounded-xl bg-[#005047]/10 flex items-center justify-center text-[#005047] shrink-0">
+              <div className="w-10 h-10 rounded-xl bg-brand-700/10 flex items-center justify-center text-brand-700 shrink-0">
                 <CheckCircle2 className="w-5 h-5" />
               </div>
             </div>
 
             <div className="pt-1">
               {isSessionConfirmed ? (
-                <div className="flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-[#E6FAF6] border border-[#00C9A7]/30 text-[#007A62] text-xs font-bold w-full select-none">
-                  <CheckCircle2 className="w-4 h-4 text-[#00C9A7]" />
+                <div className="flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-brand-50 border border-brand-500/30 text-brand-600 text-xs font-bold w-full select-none">
+                  <CheckCircle2 className="w-4 h-4 text-brand-500" />
                   <span>Route Confirmed ✓</span>
                 </div>
               ) : (
                 <PrimaryButton
                   id="open-confirm-route-modal-btn"
-                  onClick={() => setIsConfirmModalOpen(true)}
+                  onClick={requireLogin(() => setIsConfirmModalOpen(true))}
                   width="full"
                 >
                   <CheckCircle2 className="w-4 h-4" />
@@ -382,10 +405,10 @@ const RouteDetails = () => {
             className="bg-white rounded-2xl p-5 border border-neutral-200/80 shadow-xs flex flex-col gap-3"
           >
             <div className="flex items-center justify-between">
-              <h2 id="waypoints-heading" className="text-sm font-bold uppercase tracking-wider text-[#747878] m-0">
+              <h2 id="waypoints-heading" className="text-sm font-bold text-ink-muted m-0">
                 Boarding & Drop-Off Guidance
               </h2>
-              <span className="text-[10px] font-semibold bg-[#F4F1EE] px-2 py-0.5 rounded text-[#5A5C5D]">
+              <span className="text-[10px] font-semibold bg-surface px-2 py-0.5 rounded text-ink-soft">
                 Step-by-Step
               </span>
             </div>
@@ -394,19 +417,19 @@ const RouteDetails = () => {
               {/* Waypoint 1: Boarding Point */}
               <div className="flex items-start gap-3 pb-5 relative">
                 <div className="flex flex-col items-center">
-                  <div className="w-7 h-7 rounded-full bg-[#005047] text-[#79F7E3] flex items-center justify-center text-xs font-bold shrink-0 shadow-xs">
+                  <div className="w-7 h-7 rounded-full bg-brand-700 text-brand-100 flex items-center justify-center text-xs font-bold shrink-0 shadow-xs">
                     1
                   </div>
-                  <div className="w-0.5 flex-1 bg-[#005047]/30 my-1 min-h-6" />
+                  <div className="w-0.5 flex-1 bg-brand-700/30 my-1 min-h-6" />
                 </div>
                 <div className="flex flex-col pt-0.5">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-[#005047]">
+                  <span className="text-[11px] font-bold text-brand-700">
                     Boarding Point
                   </span>
-                  <span className="text-sm sm:text-base font-bold text-[#1C1B1B]">
+                  <span className="text-sm sm:text-base font-bold text-ink">
                     {boardingName}
                   </span>
-                  <span className="text-xs text-[#747878]">
+                  <span className="text-xs text-ink-muted">
                     Catch {route.vehicleType} here towards {destName}
                   </span>
                 </div>
@@ -416,19 +439,19 @@ const RouteDetails = () => {
               {transferName && (
                 <div className="flex items-start gap-3 pb-5 relative">
                   <div className="flex flex-col items-center">
-                    <div className="w-7 h-7 rounded-full bg-[#FFC72C] text-[#1C1B1B] flex items-center justify-center text-xs font-bold shrink-0 shadow-xs">
+                    <div className="w-7 h-7 rounded-full bg-brand-600 text-white flex items-center justify-center text-xs font-bold shrink-0 shadow-xs">
                       2
                     </div>
                     <div className="w-0.5 flex-1 bg-neutral-300 my-1 min-h-6" />
                   </div>
                   <div className="flex flex-col pt-0.5">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-[#8A6200]">
+                    <span className="text-[11px] font-bold text-brand-700">
                       Transfer Junction
                     </span>
-                    <span className="text-sm sm:text-base font-bold text-[#1C1B1B]">
+                    <span className="text-sm sm:text-base font-bold text-ink">
                       {transferName}
                     </span>
-                    <span className="text-xs text-[#747878]">
+                    <span className="text-xs text-ink-muted">
                       Corridor connection / interchange point
                     </span>
                   </div>
@@ -438,18 +461,18 @@ const RouteDetails = () => {
               {/* Waypoint 3: Drop-Off Point */}
               <div className="flex items-start gap-3 relative">
                 <div className="flex flex-col items-center">
-                  <div className="w-7 h-7 rounded-full bg-[#1C1B1B] text-white flex items-center justify-center text-xs font-bold shrink-0 shadow-xs">
+                  <div className="w-7 h-7 rounded-full bg-ink text-white flex items-center justify-center text-xs font-bold shrink-0 shadow-xs">
                     {transferName ? "3" : "2"}
                   </div>
                 </div>
                 <div className="flex flex-col pt-0.5">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-[#747878]">
+                  <span className="text-[11px] font-bold text-ink-muted">
                     Drop-Off / Final Stop
                   </span>
-                  <span className="text-sm sm:text-base font-bold text-[#1C1B1B]">
+                  <span className="text-sm sm:text-base font-bold text-ink">
                     {dropOffName}
                   </span>
-                  <span className="text-xs text-[#747878]">
+                  <span className="text-xs text-ink-muted">
                     Destination bus stop & terminal area
                   </span>
                 </div>
@@ -460,7 +483,12 @@ const RouteDetails = () => {
           {/* 5 · Nearby Essentials (Live Google Places + Live Corridor Vendors, Capped to 6) ──── */}
           <NearbyEssentialsSection
             places={liveNearbyPlaces}
-            isLoading={isNearbyLoading}
+            isLoading={coords.isResolving || (hasCoords && isNearbyLoading)}
+            isError={isNearbyError}
+            onRetry={() => void refetchNearby()}
+            emptyMessage={
+              hasCoords ? undefined : "Nearby essentials are unavailable because this route's location couldn't be determined."
+            }
             destName={destName}
             maxItems={6}
             onViewAll={(activeFilter) =>
@@ -475,14 +503,14 @@ const RouteDetails = () => {
           <section className="flex flex-col sm:flex-row gap-3 pt-3">
             <PrimaryButton
               id="share-trip-btn"
-              onClick={() => navigate("/share", {
+              onClick={requireLogin(() => navigate("/share", {
                 state: {
                   origin: originName,
                   destination: destName,
                   fare: formatFareRange(route.fareLow, route.fareHigh),
                   routeId: route._id,
                 }
-              })}
+              }))}
               width="full"
             >
               <Share2 className="w-4 h-4" />
@@ -503,8 +531,8 @@ const RouteDetails = () => {
             <button
               type="button"
               id="report-route-issue-btn"
-              onClick={() => setIsReportModalOpen(true)}
-              className="inline-flex items-center gap-1.5 text-xs text-[#747878] hover:text-[#BA1A1A] transition-colors py-1.5 px-3 rounded-lg hover:bg-[#BA1A1A]/5 cursor-pointer font-medium"
+              onClick={requireLogin(() => setIsReportModalOpen(true))}
+              className="inline-flex items-center gap-1.5 text-xs text-ink-muted hover:text-danger transition-colors py-1.5 px-3 rounded-lg hover:bg-danger/5 cursor-pointer font-medium"
             >
               <Flag className="w-3.5 h-3.5" />
               <span>Report an issue with this route corridor</span>
@@ -515,8 +543,8 @@ const RouteDetails = () => {
 
       {/* Confirm Route Experience Modal */}
       <ConfirmRouteModal
-        isOpen={isConfirmModalOpen && Boolean(routeIdToTrack)}
-        onClose={() => setIsConfirmModalOpen(false)}
+        isOpen={showConfirmModal && Boolean(routeIdToTrack)}
+        onClose={closeConfirmModal}
         routeId={routeIdToTrack || ""}
         originName={originName}
         destName={destName}
@@ -533,12 +561,12 @@ const RouteDetails = () => {
                 });
               }
             );
-            queryClient.invalidateQueries({ queryKey: ROUTE_QUERY_KEYS.all });
+            // Invalidate every route query (all, search results, details)
+            queryClient.invalidateQueries({ queryKey: ["routes"] });
             recordSessionConfirmed(routeIdToTrack);
-            setIsSessionConfirmed(true);
+            setConfirmedRouteId(routeIdToTrack);
           }
-          setToastMessage("Thank you! Your confirmation helps improve this route's reliability.");
-          setTimeout(() => setToastMessage(null), 4000);
+          showToast("Thank you! Your confirmation helps improve this route's reliability.", 4000);
         }}
       />
 
@@ -550,8 +578,7 @@ const RouteDetails = () => {
         originName={originName}
         destName={destName}
         onSuccess={() => {
-          setToastMessage("Report submitted. Thank you for keeping transit info accurate!");
-          setTimeout(() => setToastMessage(null), 4000);
+          showToast("Report submitted. Thank you for keeping transit info accurate!", 4000);
         }}
       />
 

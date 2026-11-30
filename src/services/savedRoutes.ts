@@ -1,16 +1,29 @@
 /**
- * Saved Routes Local Storage Service
+ * Saved routes.
  *
- * KNOWN ARCHITECTURAL LIMITATION:
- * Saved routes are persisted to browser `localStorage` namespaced by user ID (`session.user._id`).
- * This provides immediate, per-device bookmark persistence without requiring backend schema changes.
- * Because there is currently no backend endpoint (e.g. POST/DELETE /api/users/saved-routes) in BTBS-BACKEND,
- * saved routes are scoped strictly to the local browser/device and will not synchronize across different devices.
- *
- * FUTURE BACKEND TASK:
- * Once a user saved-routes endpoint and schema are introduced on the server, this service should be
- * refactored to sync with the backend REST API instead of localStorage.
+ * The account is the source of truth (GET/POST/DELETE /api/users/me/saved-routes),
+ * so saves follow the user across devices. localStorage is kept as an instant,
+ * offline-friendly copy: reads are synchronous, writes update it immediately and
+ * then sync to the server in the background.
  */
+import { api } from "../lib/axios";
+
+/** Pulls the account's saved routes into the local copy. Call on login / page load. */
+export async function syncSavedRoutesFromServer(userId?: string): Promise<string[]> {
+  if (!userId) return getSavedRouteIds(userId);
+  try {
+    const { data } = await api.get<{ routes: Array<{ _id: string }> }>("/users/me/saved-routes");
+    const serverIds = (data.routes ?? []).map((r) => r._id).filter(Boolean);
+    // One-time migration: routes saved on this device before syncing existed
+    const localOnly = getSavedRouteIds(userId).filter((id) => !serverIds.includes(id));
+    await Promise.all(localOnly.map((id) => api.post(`/users/me/saved-routes/${encodeURIComponent(id)}`).catch(() => undefined)));
+    const merged = [...localOnly, ...serverIds];
+    localStorage.setItem(getSavedRoutesKey(userId), JSON.stringify(merged));
+    return merged;
+  } catch {
+    return getSavedRouteIds(userId);
+  }
+}
 
 export function getSavedRoutesKey(userId?: string): string {
   const cleanId = userId?.trim();
@@ -49,6 +62,7 @@ export function saveRouteId(routeId: string, userId?: string): string[] {
     if (!existing.includes(routeId)) {
       const updated = [routeId, ...existing];
       localStorage.setItem(key, JSON.stringify(updated));
+      if (userId) api.post(`/users/me/saved-routes/${encodeURIComponent(routeId)}`).catch(() => undefined);
       return updated;
     }
     return existing;
@@ -68,6 +82,7 @@ export function removeRouteId(routeId: string, userId?: string): string[] {
     const existing = getSavedRouteIds(userId);
     const updated = existing.filter((id) => id !== routeId);
     localStorage.setItem(key, JSON.stringify(updated));
+    if (userId) api.delete(`/users/me/saved-routes/${encodeURIComponent(routeId)}`).catch(() => undefined);
     return updated;
   } catch (err) {
     console.warn("[savedRoutes] Error removing route ID from localStorage:", err);

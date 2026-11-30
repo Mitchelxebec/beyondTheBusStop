@@ -1,32 +1,35 @@
 {
+  "id": "/",
   "name": "Beyond the Bus Stop",
   "short_name": "BTBS",
-  "description": "The mapping layer Google Maps doesn't have. Real-time fare transparency and route tracking for danfo and keke commuters.",
-  "display": "standalone",
-  "display_override": ["window-controls-overlay", "standalone", "minimal-ui"],
-  "orientation": "portrait",
-  "start_url": "/",
+  "description": "Fair danfo and keke fares, routes and a live confidence score for Lagos commuters.",
+  "lang": "en-NG",
+  "dir": "ltr",
+  "start_url": "/?source=pwa",
   "scope": "/",
-  "theme_color": "#1A1A1A",
-  "background_color": "#1A1A1A",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "portrait",
+  "theme_color": "#FFFFFF",
+  "background_color": "#FFFFFF",
+  "categories": ["travel", "navigation", "utilities"],
   "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
     {
-      "src": "/btbsPNG.png",
-      "sizes": "512x512",
-      "type": "image/png",
-      "purpose": "any"
+      "name": "Search a route",
+      "short_name": "Search",
+      "url": "/search?source=shortcut",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
     },
     {
-      "src": "/btbsPNG.png",
-      "sizes": "512x512",
-      "type": "image/png",
-      "purpose": "any"
-    },
-    {
-      "src": "/btbsPNG.png",
-      "sizes": "512x512",
-      "type": "image/png",
-      "purpose": "maskable"
+      "name": "Saved routes",
+      "short_name": "Saved",
+      "url": "/routes/saved?source=shortcut",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
     }
   ]
 }

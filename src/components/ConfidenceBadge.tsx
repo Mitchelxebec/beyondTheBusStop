@@ -11,52 +11,27 @@ interface ConfidenceBadgeProps {
   className?: string;
 }
 
-const DEFAULT_STYLES: Record<ConfidenceLevel, string> = {
-  High:        "bg-[#79F7E3] text-[#005047]",
-  Medium:      "bg-[#FFF4D6] text-[#6F5400]",
-  Low:         "bg-[#FCE8E6] text-[#BA1A1A]",
-  Unconfirmed: "bg-[#F4F1EE] text-[#747878]",
+const STYLES: Record<ConfidenceLevel, { chip: string; dot: string }> = {
+  High:        { chip: "bg-brand-50 text-brand-700", dot: "bg-brand-500" },
+  Medium:      { chip: "bg-amber-50 text-amber-800", dot: "bg-amber-500" },
+  Low:         { chip: "bg-danger-50 text-danger", dot: "bg-danger" },
+  Unconfirmed: { chip: "bg-surface text-ink-muted", dot: "bg-ink-faint" },
 };
 
-const PILL_STYLES: Record<ConfidenceLevel, { bg: string; text: string; dot: string }> = {
-  High:        { bg: "bg-[#E6FAF6]", text: "text-[#007A62]", dot: "bg-[#00C9A7]" },
-  Medium:      { bg: "bg-[#FFF8E6]", text: "text-[#8A6200]", dot: "bg-[#F5B800]" },
-  Low:         { bg: "bg-[#FFF0F0]", text: "text-[#9B1B1B]", dot: "bg-red-400" },
-  Unconfirmed: { bg: "bg-[#F4F1EE]", text: "text-[#747878]", dot: "bg-[#C4C7C7]" },
-};
+/** Confidence level as a small chip with a coloured dot (High · Medium · Unconfirmed). */
+export const ConfidenceBadge = ({ level, variant = "default", className = "" }: ConfidenceBadgeProps) => {
+  const normalized: ConfidenceLevel = (level as string) === "Moderate" ? "Medium" : level || "Unconfirmed";
+  const s = STYLES[normalized] ?? STYLES.Unconfirmed;
+  const label = normalized === "Unconfirmed" ? "Unconfirmed" : `${normalized} confidence`;
 
-/**
- * Shared ConfidenceBadge component.
- * Canonical implementation based on Figma Node 178:248.
- */
-export const ConfidenceBadge = ({
-  level,
-  variant = "default",
-  className = "",
-}: ConfidenceBadgeProps) => {
-  // Normalize string levels defensively (e.g. Moderate -> Medium)
-  const normalizedLevel: ConfidenceLevel =
-    level === ("Moderate" as any) ? "Medium" : level || "Unconfirmed";
-
-  if (variant === "pill") {
-    const s = PILL_STYLES[normalizedLevel] || PILL_STYLES.Unconfirmed;
-    return (
-      <span
-        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-semibold ${s.bg} ${s.text} ${className}`}
-      >
-        <span className={`w-1.5 h-1.5 rounded-full ${s.dot}`} aria-hidden="true" />
-        {normalizedLevel} Confidence
-      </span>
-    );
-  }
-
-  // Default Figma Uppercase Block Badge
-  const styleClass = DEFAULT_STYLES[normalizedLevel] || DEFAULT_STYLES.Unconfirmed;
   return (
     <span
-      className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide leading-none ${styleClass} ${className}`}
+      className={`inline-flex items-center gap-1.5 rounded-full font-medium ${s.chip} ${
+        variant === "pill" ? "px-2.5 py-1 text-xs" : "px-2 py-0.5 text-[11px]"
+      } ${className}`}
     >
-      {normalizedLevel} CONFIDENCE
+      <span className={`h-1.5 w-1.5 rounded-full ${s.dot}`} aria-hidden="true" />
+      {label}
     </span>
   );
 };

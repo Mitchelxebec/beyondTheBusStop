@@ -26,7 +26,7 @@ const PageHeader = ({ title, trailing, leading, className = "" }: PageHeaderProp
         </div>
 
         {/* Title — centred absolutely, pointer-events-none so it never blocks clicks */}
-        <h1 className="absolute inset-x-0 inset-y-0 flex items-center justify-center text-base font-semibold text-[#1C1B1B] pointer-events-none select-none m-0">
+        <h1 className="absolute inset-x-0 inset-y-0 flex items-center justify-center text-base font-semibold text-ink pointer-events-none select-none m-0">
           {title}
         </h1>
 

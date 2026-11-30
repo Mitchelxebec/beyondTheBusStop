@@ -6,9 +6,11 @@ import { useBusinessAnalytics } from "../../hooks/useAnalytics";
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
 
-type Period = "7d" | "30d" | "3m" | "all";
+// Backend (GET /api/analytics/business) only supports period=7|30.
+type Period = "7d" | "30d";
 
 interface DataPoint {
+  key: string;     // unique key (date when available)
   label: string;   // x-axis label
   value: number;   // raw count
 }
@@ -19,7 +21,7 @@ interface AnalyticsSnapshot {
   avgRating: number;
   reviewCount: number;
   reachByLocation: { name: string; count: number }[];
-  ratingBreakdown: { stars: number; count: number }[];
+  ratingBreakdown: { stars: number; count: number }[] | null;
   chartPoints: DataPoint[];
 }
 
@@ -146,6 +148,10 @@ const fmt = (n: number): string => {
 };
 
 // Build a smooth SVG polyline from data points inside a fixed viewBox
+// x position for point i of n — centres a lone point instead of dividing by 0
+const xAt = (i: number, n: number, w: number, pad: number): number =>
+  n <= 1 ? w / 2 : pad + (i / (n - 1)) * (w - pad * 2);
+
 const buildPolyline = (points: DataPoint[], w = 300, h = 90): string => {
   const values = points.map(p => p.value);
   const min = Math.min(...values);
@@ -154,7 +160,7 @@ const buildPolyline = (points: DataPoint[], w = 300, h = 90): string => {
   const pad = 8;
   return points
     .map((p, i) => {
-      const x = pad + (i / (points.length - 1)) * (w - pad * 2);
+      const x = xAt(i, points.length, w, pad);
       const y = h - pad - ((p.value - min) / range) * (h - pad * 2);
       return `${x.toFixed(1)},${y.toFixed(1)}`;
     })
@@ -170,14 +176,21 @@ const ArrowLeftIcon = () => (
 );
 
 const TrendingUpIcon = () => (
-  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#00C9A7" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#10A58A" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <polyline points="23 6 13.5 15.5 8.5 10.5 1 18" />
     <polyline points="17 6 23 6 23 12" />
   </svg>
 );
 
+const TrendingDownIcon = () => (
+  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#B42318" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <polyline points="23 18 13.5 8.5 8.5 13.5 1 6" />
+    <polyline points="17 18 23 18 23 12" />
+  </svg>
+);
+
 const StarIcon = ({ filled }: { filled: boolean }) => (
-  <svg width="14" height="14" viewBox="0 0 24 24" fill={filled ? "#F8BA2A" : "none"} stroke="#F8BA2A" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+  <svg width="14" height="14" viewBox="0 0 24 24" fill={filled ? "#0D8A74" : "none"} stroke="#0D8A74" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
   </svg>
 );
@@ -195,7 +208,7 @@ const LineChart = ({ points }: { points: DataPoint[] }) => {
 
   // Area fill path (close below the line)
   const lineCoords = points.map((p, i) => {
-    const x = pad + (i / (points.length - 1)) * (W - pad * 2);
+    const x = xAt(i, points.length, W, pad);
     const y = H - pad - ((p.value - min) / range) * (H - pad * 2);
     return { x: parseFloat(x.toFixed(1)), y: parseFloat(y.toFixed(1)) };
   });
@@ -206,8 +219,8 @@ const LineChart = ({ points }: { points: DataPoint[] }) => {
       <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-auto overflow-visible" preserveAspectRatio="none">
         <defs>
           <linearGradient id="areaGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%"   stopColor="#00C9A7" stopOpacity="0.25" />
-            <stop offset="100%" stopColor="#00C9A7" stopOpacity="0.02" />
+            <stop offset="0%"   stopColor="#10A58A" stopOpacity="0.25" />
+            <stop offset="100%" stopColor="#10A58A" stopOpacity="0.02" />
           </linearGradient>
         </defs>
         {/* Area fill */}
@@ -216,20 +229,20 @@ const LineChart = ({ points }: { points: DataPoint[] }) => {
         <polyline
           points={polyline}
           fill="none"
-          stroke="#00C9A7"
+          stroke="#10A58A"
           strokeWidth="2"
           strokeLinecap="round"
           strokeLinejoin="round"
         />
         {/* Data dots */}
         {lineCoords.map((c, i) => (
-          <circle key={i} cx={c.x} cy={c.y} r="3" fill="#00C9A7" stroke="#02241F" strokeWidth="1.5" />
+          <circle key={points[i].key} cx={c.x} cy={c.y} r="3" fill="#10A58A" stroke="#053A34" strokeWidth="1.5" />
         ))}
       </svg>
       {/* X-axis labels */}
       <div className="flex justify-between px-1 mt-1">
         {points.map(p => (
-          <span key={p.label} className="text-[9px] text-[#79F7E3]/60 font-medium">
+          <span key={p.key} className="text-[9px] text-brand-100/60 font-medium">
             {p.label}
           </span>
         ))}
@@ -243,7 +256,7 @@ const BarRow = ({
   label,
   value,
   maxValue,
-  color = "#F8BA2A",
+  color = "#0D8A74",
   suffix = "",
 }: {
   label: string;
@@ -252,17 +265,17 @@ const BarRow = ({
   color?: string;
   suffix?: string;
 }) => {
-  const pct = Math.round((value / maxValue) * 100);
+  const pct = maxValue > 0 ? Math.round((value / maxValue) * 100) : 0;
   return (
     <div className="flex items-center gap-3">
-      <span className="text-xs text-[#747878] w-20 shrink-0 text-right">{label}</span>
-      <div className="flex-1 h-2 bg-[#DCDAD5] rounded-full overflow-hidden">
+      <span className="text-xs text-ink-muted w-20 shrink-0 text-right">{label}</span>
+      <div className="flex-1 h-2 bg-line rounded-full overflow-hidden">
         <div
           className="h-full rounded-full transition-all duration-500"
           style={{ width: `${pct}%`, backgroundColor: color }}
         />
       </div>
-      <span className="text-xs font-semibold text-[#1C1B1B] w-10 text-right shrink-0">
+      <span className="text-xs font-semibold text-ink w-10 text-right shrink-0">
         {fmt(value)}{suffix}
       </span>
     </div>
@@ -274,8 +287,6 @@ const BarRow = ({
 const PERIODS: { key: Period; label: string }[] = [
   { key: "7d",  label: "7 Days"   },
   { key: "30d", label: "30 Days"  },
-  { key: "3m",  label: "3 Months" },
-  { key: "all", label: "All"      },
 ];
 
 const VendorAnalytics = () => {
@@ -301,32 +312,31 @@ const VendorAnalytics = () => {
       name: r.location,
       count: r.views,
     })),
-    ratingBreakdown: [
-      { stars: 5, count: Math.round((analytics?.totalReviews ?? 0) * 0.7) },
-      { stars: 4, count: Math.round((analytics?.totalReviews ?? 0) * 0.2) },
-      { stars: 3, count: Math.round((analytics?.totalReviews ?? 0) * 0.07) },
-      { stars: 2, count: Math.round((analytics?.totalReviews ?? 0) * 0.02) },
-      { stars: 1, count: Math.round((analytics?.totalReviews ?? 0) * 0.01) },
-    ],
+    // Only show a breakdown when the API returns a real distribution.
+    ratingBreakdown:
+      analytics?.ratingBreakdown && analytics.ratingBreakdown.length > 0
+        ? analytics.ratingBreakdown
+        : null,
     chartPoints:
       analytics?.listingViews && analytics.listingViews.length > 0
-        ? analytics.listingViews.map((v) => ({ label: v.day, value: v.views }))
-        : [
-            { label: "Mon", value: 0 },
-            { label: "Tue", value: 0 },
-            { label: "Wed", value: 0 },
-            { label: "Thu", value: 0 },
-            { label: "Fri", value: 0 },
-            { label: "Sat", value: 0 },
-            { label: "Sun", value: 0 },
-          ],
+        ? analytics.listingViews.map((v, i) => ({
+            key: v.date || `${v.day}-${i}`,
+            label: v.day,
+            value: v.views,
+          }))
+        : ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((d) => ({
+            key: d,
+            label: d,
+            value: 0,
+          })),
   };
 
   const maxReach = Math.max(...snap.reachByLocation.map((r) => r.count), 1);
-  const maxRating = Math.max(...snap.ratingBreakdown.map((r) => r.count), 1);
+  const maxRating = Math.max(...(snap.ratingBreakdown ?? []).map((r) => r.count), 1);
+  const deltaRounded = Math.round(snap.viewsDelta * 10) / 10;
 
   return (
-    <div className="flex flex-col min-h-dvh bg-[#F5F5F0]">
+    <div className="flex flex-col min-h-dvh bg-surface">
       <BottomNavBar items={VENDOR_NAV_ITEMS} />
 
       <main
@@ -340,19 +350,19 @@ const VendorAnalytics = () => {
           <div className="flex items-center gap-3 py-1">
             <button
               onClick={() => navigate("/vendor/home")}
-              className="p-1.5 -ml-1.5 rounded-lg text-[#1C1B1B] hover:bg-black/5 active:scale-95 transition-all"
+              className="p-1.5 -ml-1.5 rounded-lg text-ink hover:bg-black/5 active:scale-95 transition-all"
               aria-label="Back to Business Portal"
             >
               <ArrowLeftIcon />
             </button>
             <div className="flex-1 min-w-0">
-              <h1 className="text-base font-bold text-[#1C1B1B] m-0">Analytics</h1>
-              <p className="text-xs text-[#747878] m-0 truncate">{businessName}</p>
+              <h1 className="text-base font-bold text-ink m-0">Analytics</h1>
+              <p className="text-xs text-ink-muted m-0 truncate">{businessName}</p>
             </div>
           </div>
 
           {/* Period selector */}
-          <div className="flex items-center gap-1 bg-[#EBEAE6] p-1 rounded-xl">
+          <div className="flex items-center gap-1 bg-line p-1 rounded-xl">
             {PERIODS.map(p => (
               <button
                 key={p.key}
@@ -361,8 +371,8 @@ const VendorAnalytics = () => {
                 className={`
                   flex-1 py-1.5 text-xs font-semibold rounded-lg transition-all duration-150
                   ${period === p.key
-                    ? "bg-[#F8BA2A] text-[#1C1B1B] shadow-sm"
-                    : "text-[#747878] hover:text-[#1C1B1B]"
+                    ? "bg-brand-600 text-white shadow-sm"
+                    : "text-ink-muted hover:text-ink"
                   }
                 `}
               >
@@ -374,19 +384,19 @@ const VendorAnalytics = () => {
           {/* Metric cards */}
           <div className="grid grid-cols-2 gap-3">
             {/* Total Views */}
-            <div className="bg-[#00C9A7] rounded-2xl p-4 flex flex-col justify-between min-h-27">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-[#005047]">
+            <div className="bg-brand-500 rounded-2xl p-4 flex flex-col justify-between min-h-27">
+              <span className="text-[10px] font-bold text-brand-700">
                 Total Views
               </span>
               <div>
                 <div className="text-3xl font-black text-white tracking-tight leading-none">
                   {fmt(snap.totalViews)}
                 </div>
-                {snap.viewsDelta !== 0 && (
+                {deltaRounded !== 0 && (
                   <div className="flex items-center gap-1 mt-1">
-                    <TrendingUpIcon />
+                    {deltaRounded > 0 ? <TrendingUpIcon /> : <TrendingDownIcon />}
                     <span className="text-xs font-semibold text-white/90">
-                      +{snap.viewsDelta}%
+                      {deltaRounded > 0 ? "+" : ""}{deltaRounded}%
                     </span>
                   </div>
                 )}
@@ -394,8 +404,8 @@ const VendorAnalytics = () => {
             </div>
 
             {/* Avg Rating */}
-            <div className="bg-[#00C9A7] rounded-2xl p-4 flex flex-col justify-between min-h-27">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-[#005047]">
+            <div className="bg-brand-500 rounded-2xl p-4 flex flex-col justify-between min-h-27">
+              <span className="text-[10px] font-bold text-brand-700">
                 Avg Rating
               </span>
               <div>
@@ -411,7 +421,7 @@ const VendorAnalytics = () => {
           </div>
 
           {/* Listing Views chart — dark card, signature element */}
-          <div className="bg-[#02241F] rounded-2xl p-4 flex flex-col gap-3">
+          <div className="bg-brand-900 rounded-2xl p-4 flex flex-col gap-3">
             <div className="flex items-center justify-between">
               <span className="text-sm font-bold text-white">Listing Views</span>
               <button
@@ -435,30 +445,30 @@ const VendorAnalytics = () => {
             {/* Commuter Reach */}
             <div className="bg-white rounded-2xl p-4 flex flex-col gap-4 border border-black/5 shadow-xs h-full">
               <div className="flex items-center justify-between">
-                <span className="text-sm font-bold text-[#1C1B1B]">Commuter Reach</span>
+                <span className="text-sm font-bold text-ink">Commuter Reach</span>
                 <button
                   type="button"
                   onClick={() => setReachFilter(reachFilter === "location" ? "vehicle" : "location")}
-                  className="text-xs font-semibold text-[#F8BA2A] hover:underline transition-colors"
+                  className="text-xs font-semibold text-brand-600 hover:underline transition-colors"
                 >
                   By {reachFilter === "location" ? "Location" : "Vehicle"} ▾
                 </button>
               </div>
               <div className="flex flex-col gap-3">
-                {snap.reachByLocation.map(r => (
+                {snap.reachByLocation.map((r, i) => (
                   <BarRow
-                    key={r.name}
+                    key={`${r.name}-${i}`}
                     label={r.name}
                     value={r.count}
                     maxValue={maxReach}
-                    color="#F8BA2A"
+                    color="#0D8A74"
                   />
                 ))}
               </div>
             </div>
 
             {/* Rating Breakdown */}
-            <div className="bg-[#005047] rounded-2xl p-4 flex flex-col gap-4 h-full">
+            <div className="bg-brand-700 rounded-2xl p-4 flex flex-col gap-4 h-full">
               <span className="text-sm font-bold text-white">Rating Breakdown</span>
               <div className="flex items-start gap-5">
                 {/* Score */}
@@ -471,26 +481,28 @@ const VendorAnalytics = () => {
                       <StarIcon key={s} filled={s <= Math.round(snap.avgRating)} />
                     ))}
                   </div>
-                  <span className="text-[10px] text-[#79F7E3]/70 mt-0.5">
+                  <span className="text-[10px] text-brand-100/70 mt-0.5">
                     {snap.reviewCount} Total
                   </span>
                 </div>
 
-                {/* Bars */}
-                <div className="flex-1 flex flex-col gap-2">
-                  {[5,4,3,2,1].map(star => {
-                    const row = snap.ratingBreakdown.find(r => r.stars === star);
-                    return (
-                      <BarRow
-                        key={star}
-                        label={`${star}`}
-                        value={row?.count ?? 0}
-                        maxValue={maxRating}
-                        color="#F8BA2A"
-                      />
-                    );
-                  })}
-                </div>
+                {/* Bars — only when the API returns a real distribution */}
+                {snap.ratingBreakdown && (
+                  <div className="flex-1 flex flex-col gap-2">
+                    {[5,4,3,2,1].map(star => {
+                      const row = snap.ratingBreakdown?.find(r => r.stars === star);
+                      return (
+                        <BarRow
+                          key={star}
+                          label={`${star}`}
+                          value={row?.count ?? 0}
+                          maxValue={maxRating}
+                          color="#0D8A74"
+                        />
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             </div>
 

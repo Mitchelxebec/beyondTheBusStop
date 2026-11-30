@@ -1,29 +1,29 @@
-const CACHE_NAME = "btbs-shell-v2";
+/* Beyond the Bus Stop service worker
+ * - App shell + static assets: offline-capable (stale-while-revalidate)
+ * - Web push: shows notifications and opens the right screen when tapped
+ */
+const VERSION = "v4";
+const SHELL_CACHE = `btbs-shell-${VERSION}`;
 
-// Static app shell assets to pre-cache on install
-const PRECACHE_RESOURCES = [
+const PRECACHE = [
   "/",
   "/manifest.json",
-  "/btbsPNG.png",
-  "/btbsSVG.svg",
-  "/icons.svg",
+  "/icons/icon-192.png",
+  "/icons/icon-512.png",
+  "/icons/apple-touch-icon.png",
+  "/icons/icon.svg",
 ];
 
-// 1. Install Event: Pre-cache verified app shell assets and activate immediately
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches
-      .open(CACHE_NAME)
-      .then((cache) => cache.addAll(PRECACHE_RESOURCES))
+      .open(SHELL_CACHE)
+      .then((cache) => cache.addAll(PRECACHE))
+      .catch((err) => console.warn("[SW] precache", err))
       .then(() => self.skipWaiting())
-      .catch((err) => {
-        console.warn("[SW] Pre-cache warning:", err);
-        return self.skipWaiting();
-      })
   );
 });
 
-// 2. Activate Event: Clean up outdated service worker caches and claim clients
 self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches
@@ -31,7 +31,7 @@ self.addEventListener("activate", (event) => {
       .then((keys) =>
         Promise.all(
           keys
-            .filter((key) => key.startsWith("btbs-") && key !== CACHE_NAME)
+            .filter((key) => key.startsWith("btbs-") && key !== SHELL_CACHE)
             .map((key) => caches.delete(key))
         )
       )
@@ -39,64 +39,98 @@ self.addEventListener("activate", (event) => {
   );
 });
 
-// 3. Fetch Event: Controlled caching strategy for frontend static resources only
 self.addEventListener("fetch", (event) => {
   const { request } = event;
+  if (request.method !== "GET") return;
+
   const url = new URL(request.url);
+  if (!url.protocol.startsWith("http")) return;
 
-  // A. Ignore non-HTTP/HTTPS schemes (e.g., chrome-extension://)
-  if (!url.protocol.startsWith("http")) {
-    return;
-  }
+  // API calls are never intercepted here. Offline fallback for public route
+  // data is handled in the app (src/lib/axios.ts), which works the same for
+  // same-origin and cross-origin API hosts.
+  if (url.pathname.startsWith("/api/")) return;
 
-  // B. Non-GET requests (POST, PUT, PATCH, DELETE): Network-only
-  if (request.method !== "GET") {
-    return;
-  }
-
-  // C. API and Backend endpoints: STRICT Network-only
-  // Never intercept, cache, or mock authentication, route queries, or dynamic endpoints
-  if (
-    url.pathname.startsWith("/api/") ||
-    url.hostname.includes("btbs-backend.onrender.com")
-  ) {
-    return;
-  }
-
-  // D. SPA Navigation requests (HTML document requests)
-  // Network-first with offline fallback to cached React SPA shell ("/")
+  // SPA navigations: network first, cached shell offline
   if (request.mode === "navigate") {
-    event.respondWith(
-      fetch(request).catch(() => caches.match("/"))
-    );
+    event.respondWith(fetch(request).catch(() => caches.match("/")));
     return;
   }
 
-  // E. Static Frontend Assets (/assets/*, images, fonts, icons, manifest)
-  // Stale-While-Revalidate strategy for same-origin static files
-  const isStaticAsset =
-    url.origin === self.location.origin &&
-    (url.pathname.startsWith("/assets/") ||
-      PRECACHE_RESOURCES.includes(url.pathname) ||
-      /\.(js|css|png|jpg|jpeg|svg|webp|woff2?|ico|json)$/i.test(url.pathname));
-
-  if (isStaticAsset) {
+  // Same-origin static assets: stale-while-revalidate
+  if (url.origin === self.location.origin && /\.(js|css|png|jpg|jpeg|svg|webp|woff2?|ico|json)$/i.test(url.pathname)) {
     event.respondWith(
-      caches.open(CACHE_NAME).then((cache) =>
-        cache.match(request).then((cachedResponse) => {
-          const fetchPromise = fetch(request)
-            .then((networkResponse) => {
-              if (networkResponse && networkResponse.status === 200) {
-                cache.put(request, networkResponse.clone());
-              }
-              return networkResponse;
+      caches.open(SHELL_CACHE).then((cache) =>
+        cache.match(request).then((cached) => {
+          const network = fetch(request)
+            .then((response) => {
+              if (response.ok) cache.put(request, response.clone());
+              return response;
             })
-            .catch(() => cachedResponse);
-
-          return cachedResponse || fetchPromise;
+            .catch(() => cached);
+          return cached || network;
         })
       )
     );
-    return;
   }
+});
+
+// ── Push notifications ─────────────────────────────────────────────────────
+
+self.addEventListener("push", (event) => {
+  let data = {};
+  try {
+    data = event.data ? event.data.json() : {};
+  } catch {
+    data = { title: "Beyond the Bus Stop", body: event.data ? event.data.text() : "" };
+  }
+
+  const title = data.title || "Beyond the Bus Stop";
+  const options = {
+    body: data.body || "",
+    icon: "/icons/icon-192.png",
+    badge: "/icons/icon-192.png",
+    tag: data.tag || data.id,
+    renotify: Boolean(data.tag),
+    data: { url: data.url || "/", id: data.id },
+  };
+
+  event.waitUntil(
+    Promise.all([
+      self.registration.showNotification(title, options),
+      // Let open tabs refresh their unread badge right away
+      self.clients
+        .matchAll({ type: "window", includeUncontrolled: true })
+        .then((clients) => clients.forEach((client) => client.postMessage({ type: "notification", payload: data }))),
+      // App icon badge where supported (installed PWA on iOS 16.4+, Android, desktop)
+      self.navigator && "setAppBadge" in self.navigator ? self.navigator.setAppBadge().catch(() => {}) : null,
+    ])
+  );
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const target = new URL(event.notification.data?.url || "/", self.location.origin).href;
+
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clients) => {
+      // Reuse an open window if there is one
+      for (const client of clients) {
+        if (client.url.startsWith(self.location.origin) && "focus" in client) {
+          client.postMessage({ type: "navigate", url: target });
+          return client.focus();
+        }
+      }
+      return self.clients.openWindow(target);
+    })
+  );
+});
+
+// The browser rotated the push subscription: tell the app to re-register it
+self.addEventListener("pushsubscriptionchange", (event) => {
+  event.waitUntil(
+    self.clients
+      .matchAll({ type: "window", includeUncontrolled: true })
+      .then((clients) => clients.forEach((client) => client.postMessage({ type: "resubscribe" })))
+  );
 });

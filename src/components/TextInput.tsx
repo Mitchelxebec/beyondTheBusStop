@@ -30,43 +30,42 @@ const TextInput = forwardRef<HTMLInputElement, TextInputProps>(
     },
     ref
   ) => {
-    const inputId = id || label.toLowerCase().replace(/\s+/g, "-");
+    const inputId = id || (label ? label.toLowerCase().replace(/\s+/g, "-") : rest.name);
 
     return (
-      <div className="flex flex-col gap-1.5">
-        <label
-          htmlFor={inputId}
-          className="text-sm font-medium text-gray-700 px-1"
-        >
-          {label}
-        </label>
+      <div className="flex w-full flex-col gap-1.5">
+        {label && (
+          <label htmlFor={inputId} className="text-sm font-medium text-ink">
+            {label}
+          </label>
+        )}
         <div
-          className={`flex items-center gap-3 bg-gray-50 rounded-lg px-4 py-3.5 border transition-colors ${
+          className={`flex h-12 items-center gap-3 rounded-xl border bg-white px-3.5 transition-[border-color,box-shadow] duration-200 ${
             error
-              ? "border-red-400 focus-within:border-red-500"
-              : "border-gray-200 focus-within:border-gray-400"
+              ? "border-danger focus-within:ring-4 focus-within:ring-danger/10"
+              : "border-line hover:border-ink-faint focus-within:border-ink focus-within:ring-4 focus-within:ring-ink/5"
           } ${className}`}
         >
           {leadingIcon && (
-            <span className="text-gray-500 text-lg shrink-0">
+            <span className="flex shrink-0 items-center text-ink-faint">
               {leadingIcon}
             </span>
           )}
           <input
             ref={ref}
             id={inputId}
-            className="flex-1 bg-transparent text-gray-900 placeholder-gray-400 text-sm outline-none"
+            className="h-full min-w-0 flex-1 bg-transparent text-[15px] text-ink placeholder:text-ink-faint outline-none"
             {...rest}
           />
           {trailingIcon && (
-            <span className="text-gray-500 text-lg shrink-0">
+            <span className="flex shrink-0 items-center text-ink-faint">
               {trailingIcon}
             </span>
           )}
         </div>
         {helperText && (
           <p
-            className={`text-xs px-1 ${error ? "text-red-500" : "text-gray-500"}`}
+            className={`text-xs ${error ? "text-danger" : "text-ink-muted"}`}
           >
             {helperText}
           </p>

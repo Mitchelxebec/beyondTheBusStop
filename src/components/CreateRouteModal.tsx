@@ -1,13 +1,14 @@
-import { useState, useEffect } from "react";
+import { useState, useRef } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { PrimaryButton, SecondaryButton, TextInput } from "./";
 import { createRoute } from "../services/routes";
 import { searchPlaces, getPlaceDetails, resolveCoordinates } from "../services/locations";
 import type { VehicleType, CreateRoutePayload, Route, LocationPlace } from "../types/routes";
+import { useDialogA11y } from "../hooks/useDialogA11y";
 
 const CloseIcon = () => (
   <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-    <path d="M5 5L15 15M5 15L15 5" stroke="#444748" strokeWidth="1.8" strokeLinecap="round" />
+    <path d="M5 5L15 15M5 15L15 5" stroke="#374151" strokeWidth="1.8" strokeLinecap="round" />
   </svg>
 );
 
@@ -30,8 +31,12 @@ const isGenericGpsName = (val?: string | null): boolean => {
   return val.trim().toLowerCase() === "current location";
 };
 
-export const CreateRouteModal = ({
-  isOpen,
+export const CreateRouteModal = (props: CreateRouteModalProps) =>
+  // Mount the form only while open so its state is initialised fresh from the
+  // initial props on every open (no prop → state syncing effects needed).
+  props.isOpen ? <CreateRouteModalContent {...props} /> : null;
+
+const CreateRouteModalContent = ({
   onClose,
   onSuccess,
   initialOrigin,
@@ -64,42 +69,9 @@ export const CreateRouteModal = ({
       : ""
   );
 
-  useEffect(() => {
-    if (initialOrigin) {
-      if (isGenericGpsName(initialOrigin.name)) {
-        setOriginName("");
-        setOriginPlaceId("");
-        setOriginLat(initialOrigin.latitude);
-        setOriginLng(initialOrigin.longitude);
-        setBoardingPoint("");
-        setFormError("We couldn't detect your street name from GPS — please enter your starting point manually.");
-      } else {
-        setOriginName(initialOrigin.name);
-        setOriginPlaceId(initialOrigin.placeId ?? "");
-        setOriginLat(initialOrigin.latitude);
-        setOriginLng(initialOrigin.longitude);
-        setBoardingPoint(initialOrigin.name);
-      }
-    }
-  }, [initialOrigin]);
-
-  useEffect(() => {
-    if (initialDestination) {
-      if (isGenericGpsName(initialDestination.name)) {
-        setDestName("");
-        setDestPlaceId("");
-        setDestLat(initialDestination.latitude);
-        setDestLng(initialDestination.longitude);
-        setDropOffPoint("");
-      } else {
-        setDestName(initialDestination.name);
-        setDestPlaceId(initialDestination.placeId ?? "");
-        setDestLat(initialDestination.latitude);
-        setDestLng(initialDestination.longitude);
-        setDropOffPoint(initialDestination.name);
-      }
-    }
-  }, [initialDestination]);
+  // True for the whole submit flow (place/coordinate resolution + mutation)
+  const [isResolving, setIsResolving] = useState(false);
+  const submittingRef = useRef(false);
 
   const createRouteMutation = useMutation({
     mutationFn: createRoute,
@@ -111,17 +83,23 @@ export const CreateRouteModal = ({
         onSuccess(data.route);
       }
     },
-    onError: (err: any) => {
+    onError: (err: unknown) => {
+      const e = err as { response?: { data?: { message?: string } }; message?: string };
       const msg =
-        err?.response?.data?.message || err?.message || "Failed to create route";
+        e?.response?.data?.message || e?.message || "Failed to create route";
       setFormError(msg);
     },
   });
 
-  if (!isOpen) return null;
+  const isSubmitting = isResolving || createRouteMutation.isPending;
+  // Escape must not close the modal mid-submit (matches the other modals).
+  const dialogRef = useDialogA11y<HTMLDivElement>(true, () => {
+    if (!isSubmitting) onClose();
+  });
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingRef.current || createRouteMutation.isPending) return;
     setFormError("");
 
     const oName = originName.trim();
@@ -154,128 +132,146 @@ export const CreateRouteModal = ({
       return;
     }
 
-    let resolvedOriginPlaceId = originPlaceId;
-    let resolvedOriginLat = originLat;
-    let resolvedOriginLng = originLng;
+    submittingRef.current = true;
+    setIsResolving(true);
+    try {
+      let resolvedOriginPlaceId = originPlaceId;
+      let resolvedOriginLat = originLat;
+      let resolvedOriginLng = originLng;
 
-    let resolvedDestPlaceId = destPlaceId;
-    let resolvedDestLat = destLat;
-    let resolvedDestLng = destLng;
+      let resolvedDestPlaceId = destPlaceId;
+      let resolvedDestLat = destLat;
+      let resolvedDestLng = destLng;
 
-    // If origin place ID is missing, attempt to resolve via backend places search
-    if (!resolvedOriginPlaceId) {
-      const places = await searchPlaces(oName);
-      if (places.length > 0 && places[0].placeId) {
-        resolvedOriginPlaceId = places[0].placeId;
-      } else {
-        resolvedOriginPlaceId = `place_${Date.now()}_orig`;
-      }
-    }
-
-    // Ensure origin coordinates
-    if (resolvedOriginLat === undefined || resolvedOriginLng === undefined) {
-      if (resolvedOriginPlaceId && !resolvedOriginPlaceId.startsWith("place_")) {
-        const details = await getPlaceDetails(resolvedOriginPlaceId);
-        if (details) {
-          resolvedOriginLat = details.lat;
-          resolvedOriginLng = details.lng;
+      // If origin place ID is missing, attempt to resolve via backend places search
+      if (!resolvedOriginPlaceId) {
+        const places = await searchPlaces(oName);
+        if (places.length > 0 && places[0].placeId) {
+          resolvedOriginPlaceId = places[0].placeId;
+        } else {
+          resolvedOriginPlaceId = `place_${Date.now()}_orig`;
         }
       }
+
+      // Ensure origin coordinates
       if (resolvedOriginLat === undefined || resolvedOriginLng === undefined) {
-        const coords = await resolveCoordinates(oName);
-        resolvedOriginLat = coords.lat;
-        resolvedOriginLng = coords.lng;
-      }
-    }
-
-    // If destination place ID is missing, attempt to resolve via backend places search
-    if (!resolvedDestPlaceId) {
-      const places = await searchPlaces(dName);
-      if (places.length > 0 && places[0].placeId) {
-        resolvedDestPlaceId = places[0].placeId;
-      } else {
-        resolvedDestPlaceId = `place_${Date.now()}_dest`;
-      }
-    }
-
-    // Ensure destination coordinates
-    if (resolvedDestLat === undefined || resolvedDestLng === undefined) {
-      if (resolvedDestPlaceId && !resolvedDestPlaceId.startsWith("place_")) {
-        const details = await getPlaceDetails(resolvedDestPlaceId);
-        if (details) {
-          resolvedDestLat = details.lat;
-          resolvedDestLng = details.lng;
+        if (resolvedOriginPlaceId && !resolvedOriginPlaceId.startsWith("place_")) {
+          const details = await getPlaceDetails(resolvedOriginPlaceId);
+          if (details) {
+            resolvedOriginLat = details.lat;
+            resolvedOriginLng = details.lng;
+          }
+        }
+        if (resolvedOriginLat === undefined || resolvedOriginLng === undefined) {
+          const coords = await resolveCoordinates(oName);
+          if (!coords) {
+            setFormError(`We couldn't locate "${oName}" on the map. Try a more specific name.`);
+            return;
+          }
+          resolvedOriginLat = coords.lat;
+          resolvedOriginLng = coords.lng;
         }
       }
-      if (resolvedDestLat === undefined || resolvedDestLng === undefined) {
-        const coords = await resolveCoordinates(dName);
-        resolvedDestLat = coords.lat;
-        resolvedDestLng = coords.lng;
+
+      // If destination place ID is missing, attempt to resolve via backend places search
+      if (!resolvedDestPlaceId) {
+        const places = await searchPlaces(dName);
+        if (places.length > 0 && places[0].placeId) {
+          resolvedDestPlaceId = places[0].placeId;
+        } else {
+          resolvedDestPlaceId = `place_${Date.now()}_dest`;
+        }
       }
+
+      // Ensure destination coordinates
+      if (resolvedDestLat === undefined || resolvedDestLng === undefined) {
+        if (resolvedDestPlaceId && !resolvedDestPlaceId.startsWith("place_")) {
+          const details = await getPlaceDetails(resolvedDestPlaceId);
+          if (details) {
+            resolvedDestLat = details.lat;
+            resolvedDestLng = details.lng;
+          }
+        }
+        if (resolvedDestLat === undefined || resolvedDestLng === undefined) {
+          const coords = await resolveCoordinates(dName);
+          if (!coords) {
+            setFormError(`We couldn't locate "${dName}" on the map. Try a more specific name.`);
+            return;
+          }
+          resolvedDestLat = coords.lat;
+          resolvedDestLng = coords.lng;
+        }
+      }
+
+      // Backend route.validation.js strictly allows ["bus", "keke", "taxi"]
+      const safeVehicleType: VehicleType =
+        vehicleType === "keke"
+          ? "keke"
+          : vehicleType === "taxi"
+          ? "taxi"
+          : "bus";
+
+      const payload: CreateRoutePayload = {
+        origin: {
+          placeId: resolvedOriginPlaceId,
+          name: oName,
+          lat: resolvedOriginLat,
+          lng: resolvedOriginLng,
+        },
+        destination: {
+          placeId: resolvedDestPlaceId,
+          name: dName,
+          lat: resolvedDestLat,
+          lng: resolvedDestLng,
+        },
+        boardingPoint: {
+          name: bName,
+          placeId: resolvedOriginPlaceId,
+        },
+        dropOffPoint: {
+          name: dpName,
+          placeId: resolvedDestPlaceId,
+        },
+        vehicleType: safeVehicleType,
+        fareLow: Number(fareLow),
+        fareHigh: Number(fareHigh),
+      };
+
+      await createRouteMutation.mutateAsync(payload).catch(() => {
+        // Error is surfaced via the mutation's onError handler
+      });
+    } finally {
+      submittingRef.current = false;
+      setIsResolving(false);
     }
-
-    // Backend route.validation.js strictly allows ["bus", "keke", "taxi"]
-    const safeVehicleType: VehicleType =
-      vehicleType === "keke"
-        ? "keke"
-        : vehicleType === "taxi"
-        ? "taxi"
-        : "bus";
-
-    const payload: CreateRoutePayload = {
-      origin: {
-        placeId: resolvedOriginPlaceId,
-        name: oName,
-        lat: resolvedOriginLat,
-        lng: resolvedOriginLng,
-      },
-      destination: {
-        placeId: resolvedDestPlaceId,
-        name: dName,
-        lat: resolvedDestLat,
-        lng: resolvedDestLng,
-      },
-      boardingPoint: {
-        name: bName,
-        placeId: resolvedOriginPlaceId,
-      },
-      dropOffPoint: {
-        name: dpName,
-        placeId: resolvedDestPlaceId,
-      },
-      vehicleType: safeVehicleType,
-      fareLow: Number(fareLow),
-      fareHigh: Number(fareHigh),
-    };
-
-    createRouteMutation.mutate(payload);
   };
 
   return (
     <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="create-route-title"
       className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
       onClick={onClose}
     >
       <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="create-route-title"
         className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl flex flex-col gap-4 animate-in fade-in zoom-in duration-150 my-auto"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-neutral-100 pb-3">
           <div>
-            <h2 id="create-route-title" className="text-lg font-bold text-[#1C1B1B] m-0">
+            <h2 id="create-route-title" className="text-lg font-bold text-ink m-0">
               Create New Transit Route
             </h2>
-            <p className="text-xs text-[#747878] m-0 mt-0.5">
+            <p className="text-xs text-ink-muted m-0 mt-0.5">
               Add a verified transit route to the community network
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1 rounded-lg hover:bg-neutral-100 text-[#444748] transition-colors"
+            className="p-1 rounded-lg hover:bg-neutral-100 text-ink-soft transition-colors"
             aria-label="Close modal"
           >
             <CloseIcon />
@@ -283,7 +279,7 @@ export const CreateRouteModal = ({
         </div>
 
         {formError && (
-          <div className="p-3 rounded-lg bg-red-50 text-red-600 text-xs font-medium border border-red-100">
+          <div role="alert" className="p-3 rounded-lg bg-red-50 text-red-600 text-xs font-medium border border-red-100">
             {formError}
           </div>
         )}
@@ -291,11 +287,18 @@ export const CreateRouteModal = ({
         <form onSubmit={handleSubmit} className="flex flex-col gap-3.5">
           <TextInput
             label="Origin (Starting Point)"
+            data-autofocus
             placeholder="e.g. Ojota, Oshodi, Maryland"
             value={originName}
             onChange={(e) => {
               setOriginName(e.target.value);
+              // Edited text no longer matches the pre-filled place — drop stale coords too
               setOriginPlaceId("");
+              if (!initialOriginIsGps) {
+                // (GPS-detected coords stay valid; the user is only naming the spot)
+                setOriginLat(undefined);
+                setOriginLng(undefined);
+              }
             }}
             required
           />
@@ -307,6 +310,10 @@ export const CreateRouteModal = ({
             onChange={(e) => {
               setDestName(e.target.value);
               setDestPlaceId("");
+              if (!initialDestIsGps) {
+                setDestLat(undefined);
+                setDestLng(undefined);
+              }
             }}
             required
           />
@@ -372,10 +379,14 @@ export const CreateRouteModal = ({
             </SecondaryButton>
             <PrimaryButton
               type="submit"
-              disabled={createRouteMutation.isPending}
+              disabled={isSubmitting}
               width="auto"
             >
-              {createRouteMutation.isPending ? "Creating…" : "Create Route"}
+              {isResolving && !createRouteMutation.isPending
+                ? "Locating…"
+                : isSubmitting
+                ? "Creating…"
+                : "Create Route"}
             </PrimaryButton>
           </div>
         </form>

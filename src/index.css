@@ -1,18 +1,96 @@
 @import "tailwindcss";
 
-/* ── Custom global overrides ──────────────────────────────────────────────────
-   Keep this file minimal. All component styles should use Tailwind utilities.
-   Only add rules here for things Tailwind cannot express.
+/* ── Design tokens ────────────────────────────────────────────────────────────
+   One light theme. Use these names (bg-brand-600, text-ink-muted, border-line…)
+   instead of raw hex values so the whole app can be re-tuned from here.
 ──────────────────────────────────────────────────────────────────────────── */
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 
-/* Smooth scrolling across the app */
-html {
-  scroll-behavior: smooth;
+  /* Text */
+  --color-ink: #111827;
+  --color-ink-soft: #374151;
+  --color-ink-muted: #6b7280;
+  --color-ink-faint: #9ca3af;
+
+  /* Surfaces & lines */
+  --color-surface: #f6f7f9;
+  --color-line: #e5e7eb;
+
+  /* Brand: deep teal (trust, money, transit) */
+  --color-brand-50: #edf9f6;
+  --color-brand-100: #d2f1e9;
+  --color-brand-300: #6fd3be;
+  --color-accent: #ffc72c; /* logo yellow, used sparingly */
+  --color-brand-500: #00a996; /* logo teal */
+  --color-brand-600: #0d8a74;
+  --color-brand-700: #0a6b5c;
+  --color-brand-800: #08534a;
+  --color-brand-900: #053a34;
+
+  /* Status */
+  --color-danger: #b42318;
+  --color-danger-50: #fef3f2;
 }
 
-/* Prevent horizontal overflow on mobile */
+/* ── Base ───────────────────────────────────────────────────────────────── */
+
+html {
+  scroll-behavior: smooth;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  background: #ffffff;
+  color: var(--color-ink);
+}
+
+/* No sideways scrolling on phones. `clip` (unlike `hidden`) doesn't create a
+   scroll container, so sticky headers keep working. */
+html,
 body {
-  overflow-x: hidden;
+  overflow-x: clip;
+  max-width: 100%;
+}
+
+body {
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+  /* Keep content clear of notches / rounded corners when installed as an app */
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+}
+
+#root {
+  min-height: 100dvh;
+  max-width: 100%;
+}
+
+/* Media and long words can't push the page wider than the screen */
+img,
+svg,
+video,
+canvas,
+iframe {
+  max-width: 100%;
+}
+p,
+h1,
+h2,
+h3,
+h4,
+li {
+  overflow-wrap: break-word;
+}
+
+/* iOS Safari zooms the page when a focused field's text is under 16px.
+   Unlayered rules beat Tailwind utilities, so this wins over `text-sm` on
+   inputs. Desktop keeps the designed sizes. */
+@media (pointer: coarse), (max-width: 1024px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
 }
 
 /* Remove number input spinners */
@@ -21,7 +99,166 @@ input[type="number"]::-webkit-inner-spin-button {
   -webkit-appearance: none;
   margin: 0;
 }
+input[type="number"] {
+  -moz-appearance: textfield;
+}
 
-/* Hide scrollbar utility used in RouteDetails filter pills */
-.no-scrollbar::-webkit-scrollbar { display: none; }
-.no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+/* Hide scrollbar utility used in horizontal pill rows */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Bottom bars sit above the iPhone home indicator */
+.safe-bottom {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+.safe-top {
+  padding-top: env(safe-area-inset-top);
+}
+
+/* Leaflet: stop map tiles from widening the page */
+.leaflet-container {
+  max-width: 100%;
+  font-family: var(--font-sans);
+}
+
+/* ── Motion ─────────────────────────────────────────────────────────────────
+   Short, soft and purposeful. Everything here is switched off for people who
+   ask their device to reduce motion.
+──────────────────────────────────────────────────────────────────────────── */
+@keyframes btbs-fade-up {
+  from { opacity: 0; transform: translateY(10px); }
+  to   { opacity: 1; transform: none; }
+}
+@keyframes btbs-fade-in {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+@keyframes btbs-sheet-in {
+  from { opacity: 0; transform: translateY(28px) scale(0.985); }
+  to   { opacity: 1; transform: none; }
+}
+@keyframes btbs-pop {
+  0%   { transform: scale(0.6); opacity: 0; }
+  60%  { transform: scale(1.08); opacity: 1; }
+  100% { transform: scale(1); }
+}
+@keyframes btbs-route-dash {
+  to { stroke-dashoffset: -44; }
+}
+
+/* Each page eases in when it appears */
+main {
+  animation: btbs-fade-in 0.35s ease-out both;
+}
+
+/* Auth screens: content arrives in a gentle stagger */
+.auth-stack > *,
+.stagger > * {
+  animation: btbs-fade-up 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.auth-stack > *:nth-child(2),
+.stagger > *:nth-child(2) { animation-delay: 50ms; }
+.auth-stack > *:nth-child(3),
+.stagger > *:nth-child(3) { animation-delay: 100ms; }
+.auth-stack > *:nth-child(4),
+.stagger > *:nth-child(4) { animation-delay: 150ms; }
+.auth-stack > *:nth-child(5),
+.stagger > *:nth-child(5) { animation-delay: 200ms; }
+.auth-stack > *:nth-child(n + 6),
+.stagger > *:nth-child(n + 6) { animation-delay: 250ms; }
+
+/* Dialogs and sheets slide up instead of popping in */
+[aria-modal="true"] {
+  animation: btbs-sheet-in 0.32s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.success-pop {
+  animation: btbs-pop 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+/* Scroll reveal (see components/Reveal.tsx) */
+.reveal {
+  opacity: 0;
+  transform: translateY(18px);
+  transition: opacity 0.7s ease, transform 0.7s cubic-bezier(0.2, 0.8, 0.2, 1);
+  transition-delay: var(--reveal-delay, 0ms);
+}
+.reveal.is-visible {
+  opacity: 1;
+  transform: none;
+}
+
+/* Moving dashes on route lines */
+.route-dash {
+  animation: btbs-route-dash 1.6s linear infinite;
+}
+
+/* Gentle float for decorative cards */
+@keyframes btbs-float {
+  0%, 100% { transform: translateY(0); }
+  50%      { transform: translateY(-6px); }
+}
+.float-soft {
+  animation: btbs-float 5s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .reveal {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Pages with the phone tab bar keep their last content clear of it */
+@media (max-width: 767px) {
+  body:has(.app-tabbar) main {
+    padding-bottom: calc(6.5rem + env(safe-area-inset-bottom)) !important;
+  }
+  body:has(.app-tabbar) .install-prompt {
+    bottom: calc(5.5rem + env(safe-area-inset-bottom));
+  }
+}
+
+/* iOS-style "liquid glass" floating tab bar */
+.glass-bar {
+  background: rgba(255, 255, 255, 0.62);
+  -webkit-backdrop-filter: blur(24px) saturate(1.8);
+  backdrop-filter: blur(24px) saturate(1.8);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.35),
+    0 0 0 0.5px rgba(17, 24, 39, 0.08),
+    0 12px 32px -8px rgba(17, 24, 39, 0.22),
+    0 2px 6px rgba(17, 24, 39, 0.06);
+}
+.glass-lens {
+  background: rgba(17, 24, 39, 0.07);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.7),
+    inset 0 0 0 0.5px rgba(17, 24, 39, 0.05);
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .glass-bar { background: rgba(255, 255, 255, 0.96); }
+}
+
+/* Softer, lighter map style on top of standard OpenStreetMap tiles */
+.leaflet-tile-pane {
+  filter: grayscale(0.55) saturate(0.85) brightness(1.06) contrast(0.92);
+}
+.leaflet-control-attribution {
+  font-size: 10px;
+  background: rgba(255, 255, 255, 0.75) !important;
+}

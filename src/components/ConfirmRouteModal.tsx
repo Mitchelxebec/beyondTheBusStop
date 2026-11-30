@@ -1,9 +1,9 @@
-import React, { useState, useEffect } from "react";
-import { X, CheckCircle2, AlertCircle, Coins, ThumbsUp, HelpCircle, Navigation } from "lucide-react";
+import React, { useState } from "react";
+import { useDialogA11y } from "../hooks/useDialogA11y";
+import { X, AlertCircle } from "lucide-react";
 import { createConfirmation } from "../services/confirmations";
 import type { CreateConfirmationResponse } from "../types/confirmations";
 import PrimaryButton from "./PrimaryButton";
-import SecondaryButton from "./SecondaryButton";
 
 interface ConfirmRouteModalProps {
   isOpen: boolean;
@@ -15,24 +15,52 @@ interface ConfirmRouteModalProps {
   onSuccess?: (response: CreateConfirmationResponse) => void;
 }
 
-const FARE_FAIRNESS_OPTIONS = [
-  { value: 1, label: "1 — Very Expensive", desc: "Overpriced / excessive" },
-  { value: 2, label: "2 — Slightly High", desc: "Above usual fare" },
-  { value: 3, label: "3 — Normal Fare", desc: "Expected standard price" },
-  { value: 4, label: "4 — Fair & Reasonable", desc: "Good price for distance" },
-  { value: 5, label: "5 — Great Value", desc: "Very cheap / economical" },
-];
+/** 1–5 rating as a row of tappable numbers */
+const Scale = ({
+  value,
+  onChange,
+  low,
+  high,
+  name,
+}: {
+  value: number | null;
+  onChange: (v: number) => void;
+  low: string;
+  high: string;
+  name: string;
+}) => (
+  <div>
+    <div className="grid grid-cols-5 gap-1.5" role="radiogroup" aria-label={name}>
+      {[1, 2, 3, 4, 5].map((n) => (
+        <button
+          key={n}
+          type="button"
+          role="radio"
+          aria-checked={value === n}
+          onClick={() => onChange(n)}
+          className={`h-11 rounded-xl border text-[15px] font-semibold transition-[background-color,border-color,color,transform] duration-150 active:scale-95 ${
+            value === n ? "border-ink bg-ink text-white" : "border-line bg-white text-ink hover:border-ink-faint"
+          }`}
+        >
+          {n}
+        </button>
+      ))}
+    </div>
+    <div className="mt-1.5 flex justify-between text-xs text-ink-muted">
+      <span>{low}</span>
+      <span>{high}</span>
+    </div>
+  </div>
+);
 
-const EASE_OPTIONS = [
-  { value: 1, label: "1 — Very Difficult", desc: "Long wait / scarce vehicles" },
-  { value: 2, label: "2 — Difficult", desc: "Few vehicles available" },
-  { value: 3, label: "3 — Moderate", desc: "Normal queue / wait time" },
-  { value: 4, label: "4 — Easy", desc: "Vehicles readily available" },
-  { value: 5, label: "5 — Very Easy", desc: "Boarded immediately" },
-];
+/**
+ * The form is mounted only while open, so its state is initialised once per
+ * open transition (initialFare changes while open don't wipe user input).
+ */
+export const ConfirmRouteModal: React.FC<ConfirmRouteModalProps> = (props) =>
+  props.isOpen ? <ConfirmRouteModalContent {...props} /> : null;
 
-export const ConfirmRouteModal: React.FC<ConfirmRouteModalProps> = ({
-  isOpen,
+const ConfirmRouteModalContent: React.FC<ConfirmRouteModalProps> = ({
   onClose,
   routeId,
   originName,
@@ -41,7 +69,11 @@ export const ConfirmRouteModal: React.FC<ConfirmRouteModalProps> = ({
   onSuccess,
 }) => {
   // 1. Form state
-  const [confirmedFare, setConfirmedFare] = useState<string>("");
+  const [confirmedFare, setConfirmedFare] = useState<string>(() =>
+    typeof initialFare === "number" && !isNaN(initialFare) && initialFare > 0
+      ? String(initialFare)
+      : ""
+  );
   const [fareFairness, setFareFairness] = useState<number | null>(null);
   const [everOvercharged, setEverOvercharged] = useState<boolean | null>(null);
   const [easeFindingTransport, setEaseFindingTransport] = useState<number | null>(null);
@@ -50,23 +82,9 @@ export const ConfirmRouteModal: React.FC<ConfirmRouteModalProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  // Initialize or reset form when modal opens
-  useEffect(() => {
-    if (isOpen) {
-      setConfirmedFare(
-        typeof initialFare === "number" && !isNaN(initialFare) && initialFare > 0
-          ? String(initialFare)
-          : ""
-      );
-      setFareFairness(null);
-      setEverOvercharged(null);
-      setEaseFindingTransport(null);
-      setNotes("");
-      setErrorMessage(null);
-    }
-  }, [isOpen, initialFare]);
-
-  if (!isOpen) return null;
+  const dialogRef = useDialogA11y<HTMLDivElement>(true, () => {
+    if (!isSubmitting) onClose();
+  });
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -109,11 +127,12 @@ export const ConfirmRouteModal: React.FC<ConfirmRouteModalProps> = ({
         onSuccess(response);
       }
       onClose();
-    } catch (err: any) {
+    } catch (err: unknown) {
       // Prioritize verbatim backend message (including 429 cooldowns and 400 validation errors)
+      const e = err as { response?: { data?: { message?: string } }; message?: string };
       const backendMessage =
-        err?.response?.data?.message ||
-        err?.message ||
+        e?.response?.data?.message ||
+        e?.message ||
         "Unable to submit confirmation. Please check your connection and try again.";
 
       setErrorMessage(backendMessage);
@@ -122,240 +141,163 @@ export const ConfirmRouteModal: React.FC<ConfirmRouteModalProps> = ({
     }
   };
 
+  // Quick-pick amounts around the current typical fare (rounded to ₦50)
+  const quickFares =
+    typeof initialFare === "number" && initialFare > 0
+      ? Array.from(new Set([initialFare - 100, initialFare - 50, initialFare, initialFare + 50, initialFare + 100]))
+          .map((f) => Math.round(f / 50) * 50)
+          .filter((f, i, all) => f > 0 && all.indexOf(f) === i)
+      : [];
+
   return (
     <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="confirm-route-modal-title"
-      className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto"
-      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-end justify-center bg-ink/40 backdrop-blur-[2px] sm:items-center sm:p-4"
+      onClick={() => {
+        if (!isSubmitting) onClose();
+      }}
     >
       <div
-        className="bg-white rounded-t-3xl sm:rounded-2xl max-w-lg w-full shadow-2xl flex flex-col max-h-[92vh] overflow-hidden border border-black/10 animate-in slide-in-from-bottom-5 duration-200"
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="confirm-route-modal-title"
+        className="flex max-h-[92dvh] w-full max-w-md flex-col overflow-hidden rounded-t-[28px] bg-white shadow-2xl sm:rounded-[28px]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-5 sm:px-6 py-4 border-b border-black/5 shrink-0 bg-[#FDFAF8]">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-[#005047]/10 flex items-center justify-center text-[#005047] shrink-0">
-              <CheckCircle2 className="w-5 h-5" />
-            </div>
-            <div>
-              <h3 id="confirm-route-modal-title" className="text-base font-bold text-[#1C1B1B] m-0">
-                Confirm Route Experience
-              </h3>
-              {originName && destName && (
-                <p className="text-xs text-[#747878] m-0 mt-0.5 truncate max-w-xs font-medium">
-                  {originName} → {destName}
+        <div className="shrink-0 px-5 pb-2 pt-3 sm:px-6 sm:pt-5">
+          <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-line sm:hidden" aria-hidden="true" />
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <h2 id="confirm-route-modal-title" className="text-xl font-semibold tracking-tight text-ink">
+                How was your trip?
+              </h2>
+              {(originName || destName) && (
+                <p className="mt-0.5 truncate text-sm text-ink-muted">
+                  {originName || "Origin"} → {destName || "Destination"}
                 </p>
               )}
             </div>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="w-8 h-8 rounded-full bg-[#F4F1EE] flex items-center justify-center text-[#444748] hover:text-[#1C1B1B] hover:bg-[#EBE8E7] transition-colors cursor-pointer"
-            aria-label="Close modal"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-
-        {/* Scrollable Form Body */}
-        <form onSubmit={handleSubmit} className="p-5 sm:p-6 overflow-y-auto flex flex-col gap-5">
-          {/* Error Banner */}
-          {errorMessage && (
-            <div
-              role="alert"
-              className="bg-[#FCE8E6] text-[#BA1A1A] text-xs font-semibold p-3.5 rounded-xl flex items-start gap-2.5 border border-[#BA1A1A]/20 animate-in fade-in duration-150"
-            >
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-              <span className="leading-relaxed">{errorMessage}</span>
-            </div>
-          )}
-
-          {/* 1 · Fare Paid */}
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor="confirmed-fare-input" className="text-xs font-bold text-[#1C1B1B] flex items-center gap-1.5">
-              <Coins className="w-3.5 h-3.5 text-[#005047]" />
-              <span>How much fare did you pay?</span>
-              <span className="text-[#BA1A1A]">*</span>
-            </label>
-            <p className="text-[11px] text-[#747878] m-0">
-              Enter the actual transit fare you paid in Naira.
-            </p>
-            <div className="relative mt-1">
-              <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-bold text-[#747878] select-none">
-                ₦
-              </span>
-              <input
-                id="confirmed-fare-input"
-                type="number"
-                min="0"
-                step="50"
-                value={confirmedFare}
-                onChange={(e) => setConfirmedFare(e.target.value)}
-                placeholder="e.g. 600"
-                className="w-full text-sm font-bold pl-8 pr-4 py-2.5 rounded-xl border border-neutral-200 focus:border-[#005047] focus:ring-1 focus:ring-[#005047] outline-none transition-all text-[#1C1B1B] bg-white"
-                required
-              />
-            </div>
-          </div>
-
-          {/* 2 · Fare Fairness (1-5) */}
-          <div className="flex flex-col gap-2">
-            <div className="flex items-center justify-between">
-              <label className="text-xs font-bold text-[#1C1B1B] flex items-center gap-1.5">
-                <ThumbsUp className="w-3.5 h-3.5 text-[#005047]" />
-                <span>How fair was this fare?</span>
-                <span className="text-[#BA1A1A]">*</span>
-              </label>
-              {fareFairness !== null && (
-                <span className="text-[11px] font-bold text-[#005047]">
-                  {FARE_FAIRNESS_OPTIONS.find((opt) => opt.value === fareFairness)?.label}
-                </span>
-              )}
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-5 gap-1.5">
-              {FARE_FAIRNESS_OPTIONS.map((opt) => {
-                const isSelected = fareFairness === opt.value;
-                return (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    onClick={() => setFareFairness(opt.value)}
-                    className={`flex sm:flex-col items-center justify-between sm:justify-center p-2.5 sm:py-2.5 sm:px-1.5 rounded-xl border text-left sm:text-center transition-all cursor-pointer ${
-                      isSelected
-                        ? "border-[#005047] bg-[#005047] text-white shadow-xs font-bold"
-                        : "border-neutral-200 bg-white hover:border-neutral-300 text-[#1C1B1B] hover:bg-neutral-50"
-                    }`}
-                  >
-                    <span className="text-xs font-bold">{opt.value}</span>
-                    <span
-                      className={`text-[10px] line-clamp-1 mt-0.5 ${
-                        isSelected ? "text-white/90" : "text-[#747878]"
-                      }`}
-                      title={opt.desc}
-                    >
-                      {opt.desc}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* 3 · Overcharged Question (Boolean) */}
-          <div className="flex flex-col gap-2">
-            <label className="text-xs font-bold text-[#1C1B1B] flex items-center gap-1.5">
-              <HelpCircle className="w-3.5 h-3.5 text-[#005047]" />
-              <span>Did the conductor or driver overcharge you?</span>
-              <span className="text-[#BA1A1A]">*</span>
-            </label>
-            <div className="grid grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                onClick={() => setEverOvercharged(false)}
-                className={`py-2.5 px-3 rounded-xl border text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-2 ${
-                  everOvercharged === false
-                    ? "border-[#005047] bg-[#005047]/10 text-[#005047] ring-1 ring-[#005047]"
-                    : "border-neutral-200 bg-white hover:border-neutral-300 text-[#1C1B1B]"
-                }`}
-              >
-                <span>No, Standard Price</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setEverOvercharged(true)}
-                className={`py-2.5 px-3 rounded-xl border text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-2 ${
-                  everOvercharged === true
-                    ? "border-[#BA1A1A] bg-[#BA1A1A]/10 text-[#BA1A1A] ring-1 ring-[#BA1A1A]"
-                    : "border-neutral-200 bg-white hover:border-neutral-300 text-[#1C1B1B]"
-                }`}
-              >
-                <span>Yes, Overcharged</span>
-              </button>
-            </div>
-          </div>
-
-          {/* 4 · Ease of Finding Transport (1-5) */}
-          <div className="flex flex-col gap-2">
-            <div className="flex items-center justify-between">
-              <label className="text-xs font-bold text-[#1C1B1B] flex items-center gap-1.5">
-                <Navigation className="w-3.5 h-3.5 text-[#005047]" />
-                <span>How easy was it to find / board transport?</span>
-                <span className="text-[#BA1A1A]">*</span>
-              </label>
-              {easeFindingTransport !== null && (
-                <span className="text-[11px] font-bold text-[#005047]">
-                  {EASE_OPTIONS.find((opt) => opt.value === easeFindingTransport)?.label}
-                </span>
-              )}
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-5 gap-1.5">
-              {EASE_OPTIONS.map((opt) => {
-                const isSelected = easeFindingTransport === opt.value;
-                return (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    onClick={() => setEaseFindingTransport(opt.value)}
-                    className={`flex sm:flex-col items-center justify-between sm:justify-center p-2.5 sm:py-2.5 sm:px-1.5 rounded-xl border text-left sm:text-center transition-all cursor-pointer ${
-                      isSelected
-                        ? "border-[#005047] bg-[#005047] text-white shadow-xs font-bold"
-                        : "border-neutral-200 bg-white hover:border-neutral-300 text-[#1C1B1B] hover:bg-neutral-50"
-                    }`}
-                  >
-                    <span className="text-xs font-bold">{opt.value}</span>
-                    <span
-                      className={`text-[10px] line-clamp-1 mt-0.5 ${
-                        isSelected ? "text-white/90" : "text-[#747878]"
-                      }`}
-                      title={opt.desc}
-                    >
-                      {opt.desc}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* 5 · Optional Notes */}
-          <div className="flex flex-col gap-1.5">
-            <div className="flex items-center justify-between">
-              <label htmlFor="confirmation-notes" className="text-xs font-bold text-[#1C1B1B]">
-                Commuter Notes (Optional)
-              </label>
-              <span className="text-[10px] text-[#747878]">{notes.length}/300</span>
-            </div>
-            <textarea
-              id="confirmation-notes"
-              value={notes}
-              onChange={(e) => setNotes(e.target.value.slice(0, 300))}
-              placeholder="e.g. Traffic near junction, bus loaded quickly at main park..."
-              rows={2}
-              className="w-full text-xs p-3 rounded-xl border border-neutral-200 focus:border-[#005047] focus:ring-1 focus:ring-[#005047] outline-none transition-all resize-none text-[#1C1B1B] bg-white"
-            />
-          </div>
-
-          {/* Action Buttons */}
-          <div className="flex items-center gap-3 pt-2">
-            <SecondaryButton
+            <button
               type="button"
               onClick={onClose}
               disabled={isSubmitting}
-              width="full"
+              aria-label="Close"
+              className="-mr-1 rounded-full p-2 text-ink-faint transition-colors hover:bg-surface hover:text-ink"
             >
-              Cancel
-            </SecondaryButton>
-            <PrimaryButton
-              type="submit"
-              disabled={isSubmitting}
-              width="full"
-            >
-              {isSubmitting ? "Submitting..." : "Submit Confirmation"}
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+        </div>
+
+        <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col" noValidate>
+          <div className="flex-1 space-y-6 overflow-y-auto px-5 pb-4 pt-3 sm:px-6">
+            {/* Fare */}
+            <section>
+              <label htmlFor="confirmed-fare" className="text-sm font-semibold text-ink">
+                What did you pay?
+              </label>
+              <div className="mt-2 flex h-16 items-center gap-2 rounded-2xl border border-line bg-white px-4 transition-[border-color,box-shadow] focus-within:border-ink focus-within:ring-4 focus-within:ring-ink/5">
+                <span className="text-2xl font-semibold text-ink-faint">₦</span>
+                <input
+                  id="confirmed-fare"
+                  type="number"
+                  inputMode="numeric"
+                  min={0}
+                  step={50}
+                  value={confirmedFare}
+                  onChange={(e) => setConfirmedFare(e.target.value)}
+                  placeholder="0"
+                  className="h-full w-full min-w-0 bg-transparent text-[28px] font-semibold tracking-tight text-ink outline-none placeholder:text-ink-faint"
+                />
+              </div>
+              {quickFares.length > 0 && (
+                <div className="no-scrollbar mt-2 flex gap-2 overflow-x-auto">
+                  {quickFares.map((fare) => (
+                    <button
+                      key={fare}
+                      type="button"
+                      onClick={() => setConfirmedFare(String(fare))}
+                      className={`shrink-0 rounded-full border px-3.5 py-1.5 text-sm font-medium transition-colors ${
+                        Number(confirmedFare) === fare
+                          ? "border-ink bg-ink text-white"
+                          : "border-line bg-white text-ink-soft hover:border-ink-faint"
+                      }`}
+                    >
+                      ₦{fare.toLocaleString()}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            {/* Fairness */}
+            <section>
+              <p className="mb-2 text-sm font-semibold text-ink">Was it a fair price?</p>
+              <Scale name="Fare fairness" value={fareFairness} onChange={setFareFairness} low="Too high" high="Great value" />
+            </section>
+
+            {/* Overcharged */}
+            <section>
+              <p className="mb-2 text-sm font-semibold text-ink">Did anyone overcharge you?</p>
+              <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Overcharged">
+                {[
+                  { value: false, label: "No" },
+                  { value: true, label: "Yes, I was" },
+                ].map((option) => (
+                  <button
+                    key={option.label}
+                    type="button"
+                    role="radio"
+                    aria-checked={everOvercharged === option.value}
+                    onClick={() => setEverOvercharged(option.value)}
+                    className={`h-11 rounded-xl border text-[15px] font-medium transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.98] ${
+                      everOvercharged === option.value
+                        ? option.value
+                          ? "border-danger bg-danger-50 text-danger"
+                          : "border-ink bg-ink text-white"
+                        : "border-line bg-white text-ink hover:border-ink-faint"
+                    }`}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
+            </section>
+
+            {/* Ease */}
+            <section>
+              <p className="mb-2 text-sm font-semibold text-ink">How easy was it to get a bus?</p>
+              <Scale name="Ease of finding transport" value={easeFindingTransport} onChange={setEaseFindingTransport} low="Long wait" high="Straight on" />
+            </section>
+
+            {/* Notes */}
+            <details className="group">
+              <summary className="cursor-pointer list-none text-sm font-medium text-ink-soft hover:text-ink">
+                <span className="underline underline-offset-4">Add a note</span> <span className="text-ink-faint">(optional)</span>
+              </summary>
+              <textarea
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                maxLength={500}
+                rows={3}
+                placeholder="e.g. Conductor charged extra after 7pm"
+                className="mt-2 w-full resize-none rounded-xl border border-line bg-white px-3.5 py-3 text-[15px] text-ink outline-none placeholder:text-ink-faint focus:border-ink focus:ring-4 focus:ring-ink/5"
+              />
+            </details>
+          </div>
+
+          {/* Footer */}
+          <div className="shrink-0 border-t border-line bg-white px-5 pt-3 safe-bottom sm:px-6 sm:pb-5">
+            {errorMessage && (
+              <p role="alert" className="mb-3 flex items-start gap-2 rounded-xl bg-danger-50 px-3.5 py-2.5 text-sm text-danger">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" /> {errorMessage}
+              </p>
+            )}
+            <PrimaryButton type="submit" width="full" disabled={isSubmitting}>
+              {isSubmitting ? "Submitting…" : "Confirm fare"}
             </PrimaryButton>
+            <p className="mt-2 text-center text-xs text-ink-muted">Your answer updates the fare for every rider on this route.</p>
           </div>
         </form>
       </div>

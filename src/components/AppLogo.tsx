@@ -1,5 +1,3 @@
-import heroImg from "../assets/btbs.png";
-
 interface AppLogoProps {
   /** Size of the logo container square. Defaults to "md". */
   size?: "xs" | "sm" | "md" | "lg";
@@ -17,24 +15,20 @@ const sizeMap = {
 };
 
 /**
- * App logo: rounded-square icon card + optional "Beyond the Bus Stop" wordmark.
+ * App logo: transparent pin mark + optional "Beyond the Bus Stop" wordmark.
  * Appears on: Splash, Onboarding, Commuter Home, Login, Register screens.
  */
 const AppLogo = ({ size = "md", showWordmark = true, light = false }: AppLogoProps) => {
   return (
     <div className="flex flex-col items-center gap-3">
-      <div
-        className={`${sizeMap[size]} bg-white rounded-2xl shadow-md flex items-center justify-center overflow-hidden`}
-      >
-        <img
-          src={heroImg}
-          alt="Beyond the Bus Stop logo"
-          className="w-full h-full object-contain p-1"
-        />
-      </div>
+      <img
+        src="/icons/logo-mark.svg"
+        alt="Beyond the Bus Stop logo"
+        className={`${sizeMap[size]} object-contain`}
+      />
 
       {showWordmark && (
-        <p className={`text-sm font-medium text-center leading-tight ${light ? "text-white/90" : "text-gray-700"}`}>
+        <p className={`text-sm font-medium text-center leading-tight ${light ? "text-white/90" : "text-ink-soft"}`}>
           Beyond the Bus Stop
         </p>
       )}

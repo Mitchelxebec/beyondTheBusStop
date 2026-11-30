@@ -1,5 +1,5 @@
 import { lazy, Suspense } from "react";
-import { createBrowserRouter, Navigate } from "react-router-dom";
+import { createBrowserRouter, Navigate, type RouteObject } from "react-router-dom";
 import PageLoader from "./components/PageLoader";
 import ProtectedRoute from "./components/ProtectedRoute";
 import GuestRoute from "./components/GuestRoute";
@@ -10,9 +10,8 @@ const Onboarding1           = lazy(() => import("./pages/auth/Onboarding1"));
 const Onboarding2           = lazy(() => import("./pages/auth/Onboarding2"));
 const Onboarding3           = lazy(() => import("./pages/auth/Onboarding3"));
 const RoleSelect            = lazy(() => import("./pages/auth/RoleSelect"));
-const CommmuterLogin        = lazy(() => import("./pages/auth/CommmuterLogin"));
+const Login                 = lazy(() => import("./pages/auth/Login"));
 const CommuterRegister      = lazy(() => import("./pages/auth/CommuterRegister"));
-const VendorLogin           = lazy(() => import("./pages/auth/VendorLogin"));
 const VendorRegister        = lazy(() => import("./pages/auth/VendorRegister"));
 const VerifyEmail           = lazy(() => import("./pages/auth/VerifyEmail"));
 const ForgotPassword        = lazy(() => import("./pages/auth/ForgotPassword"));
@@ -36,9 +35,12 @@ const RouteNearbyEssentials = lazy(() => import("./pages/commuter/RouteNearbyEss
 const PublicTrip            = lazy(() => import("./pages/commuter/PublicTrip"));
 
 const NotFound              = lazy(() => import("./pages/NotFound"));
-const ComponentShowcase     = lazy(() => import("./pages/ComponentShowcase"));
+const Notifications         = lazy(() => import("./pages/Notifications"));
 const SubscriptionTrialOffer = lazy(() => import("./pages/vendor/SubscriptionTrialOffer"));
 const MyListings             = lazy(() => import("./pages/vendor/MyListings"));
+
+/** Keeps ?return= and other query params when redirecting old login URLs */
+const LoginRedirect = () => <Navigate to={`/auth/login${window.location.search}`} replace />;
 
 const s = (el: React.ReactNode) => (
   <Suspense fallback={<PageLoader />}>{el}</Suspense>
@@ -59,6 +61,29 @@ const auth = (el: React.ReactNode, role?: "commuter" | "business") => (
 );
 
 
+// Dev-only routes. `import.meta.env.DEV` is statically false in production, so
+// this array (and the showcase chunk) is dropped from the build entirely.
+const devRoutes: RouteObject[] = import.meta.env.DEV
+  ? (() => {
+      const ComponentShowcase = lazy(() => import("./pages/ComponentShowcase"));
+      return [
+        { path: "/components-showcase",     element: s(<ComponentShowcase />) },
+        { path: "/dev/vendor",              element: s(<VendorDashboard />) },
+        { path: "/dev/vendor-routes",       element: s(<VendorRoutes />) },
+        { path: "/dev/vendor-upgrade",       element: s(<VendorUpgrade />) },
+        { path: "/dev/vendor-analytics",     element: s(<VendorAnalytics />) },
+        { path: "/dev/profile",             element: s(<CommuterProfile />) },
+        { path: "/dev/saved-routes",        element: s(<SavedRoutes />) },
+        { path: "/dev/routes/:id",          element: s(<RouteDetails />) },
+        { path: "/dev/create-listing",      element: s(<CreateListing />) },
+        { path: "/dev/subscription",         element: s(<SubscriptionManagement />) },
+        { path: "/dev/subscription-trialOffer", element: s(<SubscriptionTrialOffer />) },
+        { path: "/dev/my-listings",            element: s(<MyListings />) },
+        { path: "/dev/share",               element: s(<ShareTrip />) },
+      ];
+    })()
+  : [];
+
 export const router = createBrowserRouter([
   // ── Public (no auth needed) ───────────────────────────────────────────────
   { path: "/trip/:shareToken",        element: s(<PublicTrip />) },
@@ -70,9 +95,11 @@ export const router = createBrowserRouter([
 
   // ── Guest-only (logged-in users bounce to their home) ──────────────────────
   { path: "/auth/role-select",        element: guest(<RoleSelect />) },
-  { path: "/auth/commuter/login",     element: guest(<CommmuterLogin />) },
+  { path: "/auth/login",              element: guest(<Login />) },
+  // Old role-specific login URLs (emails, bookmarks) still work
+  { path: "/auth/commuter/login",     element: <LoginRedirect /> },
   { path: "/auth/commuter/register",  element: guest(<CommuterRegister />) },
-  { path: "/auth/vendor/login",       element: guest(<VendorLogin />) },
+  { path: "/auth/vendor/login",       element: <LoginRedirect /> },
   { path: "/auth/vendor/register",    element: guest(<VendorRegister />) },
   { path: "/auth/verify-email",       element: guest(<VerifyEmail />) },
   { path: "/auth/forgot-password",    element: guest(<ForgotPassword />) },
@@ -98,30 +125,21 @@ export const router = createBrowserRouter([
   // ── Shared: both commuter and business roles ───────────────────────────────
   { path: "/routes",                  element: auth(<VendorRoutes />) },
   { path: "/vendor/routes",           element: auth(<VendorRoutes />) },
-  { path: "/search",                  element: auth(<SearchResults />) },
-  { path: "/routes/search",           element: auth(<SearchResults />) },
+  // Route search and details are open to everyone (PRD: no account needed to
+  // look up routes and fares); confirming a fare or sharing a trip asks to log in.
+  { path: "/search",                  element: s(<SearchResults />) },
+  { path: "/routes/search",           element: s(<SearchResults />) },
   { path: "/routes/saved",            element: auth(<SavedRoutes />, "commuter") },
   { path: "/saved-routes",            element: auth(<SavedRoutes />, "commuter") },
-  { path: "/routes/:id",              element: auth(<RouteDetails />) },
-  { path: "/routes/:id/nearby-essentials", element: auth(<RouteNearbyEssentials />) },
+  { path: "/routes/:id",              element: s(<RouteDetails />) },
+  { path: "/routes/:id/nearby-essentials", element: s(<RouteNearbyEssentials />) },
+  { path: "/notifications",           element: auth(<Notifications />) },
   { path: "/share",                   element: auth(<ShareTrip />, "commuter") },
 
   { path: "/profile",                 element: auth(<CommuterProfile />, "commuter") },
 
-  // ── Dev (unguarded) ───────────────────────────────────────────────────────
-  { path: "/components-showcase",     element: s(<ComponentShowcase />) },
-  { path: "/dev/vendor",              element: s(<VendorDashboard />) },
-  { path: "/dev/vendor-routes",       element: s(<VendorRoutes />) },
-  { path: "/dev/vendor-upgrade",       element: s(<VendorUpgrade />) },
-  { path: "/dev/vendor-analytics",     element: s(<VendorAnalytics />) },
-  { path: "/dev/profile",             element: s(<CommuterProfile />) },
-  { path: "/dev/saved-routes",        element: s(<SavedRoutes />) },
-  { path: "/dev/routes/:id",          element: s(<RouteDetails />) },
-  { path: "/dev/create-listing",      element: s(<CreateListing />) },
-  { path: "/dev/subscription",         element: s(<SubscriptionManagement />) },
-  { path: "/dev/subscription-trialOffer", element: s(<SubscriptionTrialOffer />) },
-  { path: "/dev/my-listings",            element: s(<MyListings />) },
-  { path: "/dev/share",               element: s(<ShareTrip />) },
+  // ── Dev (unguarded) — only registered in `vite dev`, absent from prod builds
+  ...devRoutes,
 
   // ── Catch-all ─────────────────────────────────────────────────────────────
   { path: "*",                        element: s(<NotFound />) },

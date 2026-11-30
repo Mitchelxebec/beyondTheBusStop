@@ -12,6 +12,10 @@ import type {
   UpdateProfilePayload,
   UpdateProfileResponse,
   UploadAvatarResponse,
+  ForgotPasswordPayload,
+  VerifyResetOtpPayload,
+  ResetPasswordPayload,
+  MessageResponse,
 } from "../types/auth";
 
 /** POST /auth/register-commuter */
@@ -53,6 +57,30 @@ export async function verifyOtp(
 /** POST /auth/resend-otp */
 export async function resendOtp(email: string): Promise<{ message: string }> {
   const { data } = await api.post<{ message: string }>("/auth/resend-otp", { email });
+  return data;
+}
+
+/** POST /auth/forgot-password — sends (or re-sends) the password-reset OTP */
+export async function forgotPassword(
+  payload: ForgotPasswordPayload
+): Promise<MessageResponse> {
+  const { data } = await api.post<MessageResponse>("/auth/forgot-password", payload);
+  return data;
+}
+
+/** POST /auth/verify-reset-otp */
+export async function verifyResetOtp(
+  payload: VerifyResetOtpPayload
+): Promise<MessageResponse> {
+  const { data } = await api.post<MessageResponse>("/auth/verify-reset-otp", payload);
+  return data;
+}
+
+/** POST /auth/reset-password */
+export async function resetPassword(
+  payload: ResetPasswordPayload
+): Promise<MessageResponse> {
+  const { data } = await api.post<MessageResponse>("/auth/reset-password", payload);
   return data;
 }
 

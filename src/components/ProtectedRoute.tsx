@@ -16,7 +16,7 @@ interface ProtectedRouteProps {
 /**
  * Frontend route guard — the "velvet rope".
  *
- * Unauthenticated user  → redirect to /auth/role-select (preserves intended path)
+ * Unauthenticated user  → redirect to /auth/login (returns to the intended page after login)
  * Wrong role            → redirect to their correct home
  * Correct auth + role   → render children
  *
@@ -30,9 +30,8 @@ const ProtectedRoute = ({ children, role }: ProtectedRouteProps) => {
   if (!isAuthenticated) {
     return (
       <Navigate
-        to="/auth/role-select"
+        to={`/auth/login?return=${encodeURIComponent(location.pathname + location.search)}`}
         replace
-        state={{ from: location.pathname }}
       />
     );
   }

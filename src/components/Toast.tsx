@@ -17,9 +17,9 @@ export const Toast = ({ message, className = "" }: ToastProps) => {
     <div
       role="status"
       aria-live="polite"
-      className={`fixed bottom-6 left-1/2 -translate-x-1/2 z-50 bg-[#1C1B1B] text-white px-5 py-3 rounded-xl shadow-xl text-xs font-medium flex items-center gap-2.5 animate-in fade-in slide-in-from-bottom-3 duration-200 ${className}`}
+      className={`fixed bottom-6 left-1/2 -translate-x-1/2 z-50 bg-ink text-white px-5 py-3 rounded-xl shadow-xl text-xs font-medium flex items-center gap-2.5 animate-in fade-in slide-in-from-bottom-3 duration-200 ${className}`}
     >
-      <CheckCircle2 className="w-4 h-4 text-[#79F7E3] shrink-0" aria-hidden="true" />
+      <CheckCircle2 className="w-4 h-4 text-brand-100 shrink-0" aria-hidden="true" />
       <span>{message}</span>
     </div>
   );

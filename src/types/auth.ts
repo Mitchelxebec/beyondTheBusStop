@@ -73,8 +73,37 @@ export interface VerifyOtpPayload {
   otp: string;
 }
 
+/**
+ * The documented response is `{ success, message }`. Some backend versions may
+ * also log the user straight in, so token/user are optional and only used when
+ * present (token may be top-level or inside `user`, as with login).
+ */
 export interface VerifyOtpResponse {
   success: boolean;
+  message: string;
+  token?: string;
+  user?: Partial<AuthUser> & { role?: string; token?: string };
+}
+
+/* ── Password reset ──────────────────────────────────────────────────────── */
+
+export interface ForgotPasswordPayload {
+  email: string;
+}
+
+export interface VerifyResetOtpPayload {
+  email: string;
+  otp: string;
+}
+
+export interface ResetPasswordPayload {
+  email: string;
+  otp: string;
+  newPassword: string;
+}
+
+export interface MessageResponse {
+  success?: boolean;
   message: string;
 }
 

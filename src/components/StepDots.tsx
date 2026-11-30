@@ -21,7 +21,7 @@ const StepDots = ({ total, current }: StepDotsProps) => {
           aria-label={`Step ${i + 1}`}
           className={`rounded-full transition-all duration-300 ${
             i === current
-              ? "w-6 h-2 bg-[#F5B800]"
+              ? "w-6 h-2 bg-brand-600"
               : "w-2 h-2 bg-gray-300"
           }`}
         />

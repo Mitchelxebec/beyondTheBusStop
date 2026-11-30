@@ -53,13 +53,8 @@ export interface SubscriptionStatusResponse {
     isPremium: boolean;
     expiresAt: string | null;
     daysRemaining: number;
-  };
+  } | null;
 }
-
-// ─── Paystack public key ────────────────────────────────────────────────────────
-
-const PAYSTACK_PUBLIC_KEY =
-  (import.meta.env.VITE_PAYSTACK_PUBLIC_KEY as string | undefined) ?? "";
 
 // ─── API calls ──────────────────────────────────────────────────────────────────
 
@@ -86,7 +81,7 @@ export async function verifyPayment(
   reference: string
 ): Promise<VerifyPaymentResponse> {
   const { data } = await api.get<VerifyPaymentResponse>(
-    `/payments/verify/${reference}`
+    `/payments/verify/${encodeURIComponent(reference)}`
   );
   return data;
 }
@@ -103,43 +98,38 @@ export async function getSubscriptionStatus(): Promise<SubscriptionStatusRespons
 // ─── Checkout orchestration ─────────────────────────────────────────────────────
 
 export interface OpenCheckoutOptions {
-  email: string;
   plan: PlanKey;
   onSuccess: (reference: string) => void;
   onCancel: () => void;
+  /** Fires if initialization fails or the Paystack popup cannot load. */
   onError: (err: Error) => void;
 }
 
 /**
  * Full Paystack inline checkout flow:
  * 1. Calls POST /api/payments/initialize to get accessCode + reference from backend
- * 2. Opens Paystack popup using the accessCode (server-authorized flow)
+ *    (amount, email and public key are all fixed server-side).
+ * 2. Resumes that transaction in the Paystack popup via resumeTransaction(accessCode)
  * 3. onSuccess(reference) fires — caller then calls verifyPayment(reference)
  */
 export async function openPaystackCheckout(opts: OpenCheckoutOptions): Promise<void> {
-  const { email, plan, onSuccess, onCancel, onError } = opts;
-
-  if (!PAYSTACK_PUBLIC_KEY) {
-    onError(new Error("Payment is not configured. Please contact support."));
-    return;
-  }
+  const { plan, onSuccess, onCancel, onError } = opts;
 
   try {
     // Initialize on backend first — backend creates the Payment record
     // and returns the Paystack accessCode
     const init = await initializePayment(plan);
+    if (!init.accessCode) {
+      throw new Error("Could not start payment. Please try again.");
+    }
 
     const popup = new PaystackPop();
-    popup.newTransaction({
-      key: PAYSTACK_PUBLIC_KEY,
-      email,
-      amount: PLAN_PRICES[plan].amount,
-      currency: "NGN",
-      accessCode: init.accessCode,
-      ref: init.payment.reference,
-      metadata: { plan, btbs_payment_id: init.payment.id },
-      onSuccess: (transaction) => onSuccess(transaction.reference),
+    popup.resumeTransaction(init.accessCode, {
+      onSuccess: (transaction) =>
+        onSuccess(transaction.reference || init.payment.reference),
       onCancel,
+      onError: (error) =>
+        onError(new Error(error?.message || "Could not load payment window. Please try again.")),
     });
   } catch (err) {
     onError(err instanceof Error ? err : new Error("Could not open payment. Please try again."));

@@ -71,6 +71,26 @@ export interface Route {
   __v?: number;
 }
 
+/**
+ * Returns stored coordinates for a route place when the backend provided them
+ * (RoutePoint.lat/lng, or latitude/longitude), else null.
+ */
+export function getRoutePlaceCoords(
+  place?: string | RoutePoint | null
+): { lat: number; lng: number } | null {
+  if (!place || typeof place === "string") return null;
+  const p = place as RoutePoint & { latitude?: number; longitude?: number };
+  const lat = p.lat ?? p.latitude;
+  const lng = p.lng ?? p.longitude;
+  return typeof lat === "number" &&
+    typeof lng === "number" &&
+    Number.isFinite(lat) &&
+    Number.isFinite(lng) &&
+    !(lat === 0 && lng === 0)
+    ? { lat, lng }
+    : null;
+}
+
 /** Helper to extract place name from string or RoutePoint object */
 export function getRoutePlaceName(place?: string | RoutePoint | null): string {
   if (!place) return "";

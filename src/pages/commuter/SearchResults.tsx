@@ -1,9 +1,8 @@
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo } from "react";
 import { useNavigate, useSearchParams, useLocation } from "react-router-dom";
 import { Map, Plus, AlertCircle } from "lucide-react";
 import {
   BackButton,
-  SectionLabel,
   BottomNavBar,
   RouteCard,
   RouteSearchBox,
@@ -68,15 +67,15 @@ const NoRouteEmptyState = ({
 
   return (
     <div className="flex flex-col items-center gap-4 py-12 px-6 text-center bg-white rounded-3xl border border-black/5 shadow-sm">
-      <div className="w-16 h-16 rounded-2xl bg-[#FFF4D6] flex items-center justify-center text-[#6F5400] shadow-xs">
+      <div className="w-16 h-16 rounded-2xl bg-brand-50 flex items-center justify-center text-brand-700 shadow-xs">
         <AlertCircle className="w-7 h-7" />
       </div>
 
       <div className="flex flex-col gap-1.5 max-w-sm">
-        <h3 className="text-base font-bold text-[#1C1B1B] m-0">
+        <h3 className="text-base font-bold text-ink m-0">
           No route found for this journey
         </h3>
-        <p className="text-xs text-[#747878] leading-relaxed m-0">
+        <p className="text-xs text-ink-muted leading-relaxed m-0">
           No transit corridors are currently listed {corridorLabel}. Would you like to create or request this route for the community?
         </p>
       </div>
@@ -85,7 +84,7 @@ const NoRouteEmptyState = ({
         <button
           type="button"
           onClick={onCreateRoute}
-          className="w-full py-3 px-4 rounded-xl bg-[#005047] text-white text-xs font-bold hover:bg-[#003B34] active:scale-95 transition-all shadow-sm flex items-center justify-center gap-2"
+          className="w-full py-3 px-4 rounded-xl bg-ink text-white text-xs font-bold hover:bg-black active:scale-95 transition-all shadow-sm flex items-center justify-center gap-2"
         >
           <Plus className="w-4 h-4" />
           <span>Create This Route</span>
@@ -94,7 +93,7 @@ const NoRouteEmptyState = ({
         <button
           type="button"
           onClick={onReset}
-          className="w-full py-3 px-4 rounded-xl bg-[#F5F5F0] text-[#1C1B1B] text-xs font-semibold hover:bg-neutral-200 transition-colors"
+          className="w-full py-3 px-4 rounded-xl bg-surface text-ink text-xs font-semibold hover:bg-neutral-200 transition-colors"
         >
           Reset & Show All
         </button>
@@ -118,11 +117,11 @@ const Pill = ({
     type="button"
     onClick={onClick}
     className={`
-      inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium
-      border transition-all duration-150 active:scale-95 shrink-0 cursor-pointer
+      inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border px-4 text-sm font-medium
+      transition-[background-color,border-color,color,transform] duration-150 active:scale-95
       ${active
-        ? "bg-[#1A1A1A] text-white border-[#1A1A1A]"
-        : "bg-white text-gray-700 border-gray-200 hover:border-gray-400"
+        ? "border-ink bg-ink text-white"
+        : "border-line bg-white text-ink-soft hover:border-ink-faint"
       }
     `}
   >
@@ -186,8 +185,11 @@ const SearchResults = () => {
   const [selectedVehicle, setSelectedVehicle] = useState<string>("All");
   const [showCreateModal, setShowCreateModal] = useState(false);
 
-  // Synchronize when URL search param changes
-  useEffect(() => {
+  // Synchronize when URL search params change (adjusted during render, not in an effect)
+  const paramsKey = searchParams.toString();
+  const [prevParamsKey, setPrevParamsKey] = useState(paramsKey);
+  if (paramsKey !== prevParamsKey) {
+    setPrevParamsKey(paramsKey);
     if (urlOriginName) {
       setCurrentOrigin({
         placeId: urlOriginPlaceId ?? undefined,
@@ -204,7 +206,7 @@ const SearchResults = () => {
         longitude: urlDestLng,
       });
     }
-  }, [searchParams]);
+  }
 
   // Construct structured query argument for useRoutes
   const searchArg: RouteSearchParams | string | undefined = useMemo(() => {
@@ -286,51 +288,47 @@ const SearchResults = () => {
   const isFiltered = Boolean(currentOrigin || currentDest || selectedVehicle !== "All" || sortBy !== "cheapest");
 
   return (
-    <div className="flex flex-col min-h-dvh bg-[#F5F5F0]">
+    <div className="flex flex-col min-h-dvh bg-surface">
       {/* Top Navbar */}
       <BottomNavBar items={isBusiness ? VENDOR_NAV_ITEMS : undefined} />
 
-      {/* Sticky header */}
-      <div className="sticky top-16 z-20 bg-[#F5F5F0]/95 backdrop-blur-sm border-b border-gray-200 px-4 pt-4 pb-3">
-        <div className="flex items-center gap-3 w-full mx-auto" style={{ maxWidth: "min(100%, 68rem)" }}>
+      <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-5 px-4 pb-16 pt-20 sm:px-6 sm:pt-24">
+        <div className="flex items-center gap-3">
           <BackButton onClick={() => navigate(-1)} />
-          <span className="text-base font-bold text-gray-900">
-            Route Search & Discovery
-          </span>
-        </div>
-      </div>
-
-      <main className="flex-1 px-4 pt-20 pb-16 flex flex-col gap-4 w-full mx-auto" style={{ maxWidth: "min(100%, 68rem)" }}>
-        {/* Dual-Input Route Search Box */}
-        <RouteSearchBox
-          initialOrigin={currentOrigin}
-          initialDestination={currentDest}
-          onSearch={handleBoxSearch}
-          variant="compact"
-        />
-
-        {/* Query label */}
-        <div className="flex items-center justify-between mt-1">
-          <div className="flex flex-col gap-0.5">
-            <SectionLabel>Transit Corridors</SectionLabel>
-            <p className="text-sm font-bold text-gray-900 m-0">
+          <div className="min-w-0 flex-1">
+            <h1 className="truncate text-2xl font-semibold tracking-tight text-ink">
               {currentOrigin && currentDest
                 ? `${currentOrigin.name} → ${currentDest.name}`
                 : currentDest
-                ? `Routes to "${currentDest.name}"`
-                : "All Verified Routes"}
-            </p>
+                ? `Routes to ${currentDest.name}`
+                : "All routes"}
+            </h1>
+            {!isLoading && !isError && (
+              <p className="text-sm text-ink-muted">
+                {sortedAndFiltered.length} {sortedAndFiltered.length === 1 ? "route" : "routes"} found
+              </p>
+            )}
           </div>
           {isFiltered && (
-            <button
-              type="button"
-              onClick={clearFilters}
-              className="text-xs text-[#007A62] font-semibold hover:underline"
-            >
-              Clear All
+            <button type="button" onClick={clearFilters} className="shrink-0 text-sm font-medium text-ink-muted hover:text-ink">
+              Clear
             </button>
           )}
         </div>
+
+        <details className="group rounded-[24px] bg-white ring-1 ring-line [&[open]]:shadow-[0_20px_50px_-30px_rgba(17,24,39,0.35)]">
+          <summary className="flex cursor-pointer list-none items-center justify-between px-5 py-3.5 text-sm font-medium text-ink">
+            Change search
+            <span className="text-ink-faint transition-transform group-open:rotate-180">⌄</span>
+          </summary>
+          <div className="px-1 pb-1">
+            <RouteSearchBox
+              initialOrigin={currentOrigin}
+              initialDestination={currentDest}
+              onSearch={handleBoxSearch}
+            />
+          </div>
+        </details>
 
         {/* Filter + Sort Pills (Supported backend enums: bus, keke, taxi) */}
         <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
@@ -338,7 +336,7 @@ const SearchResults = () => {
             active={sortBy === "cheapest"}
             onClick={() => setSortBy(sortBy === "cheapest" ? "confidence" : "cheapest")}
           >
-            Sort: {sortBy === "cheapest" ? "Cheapest Fare" : "Highest Confidence"}
+            {sortBy === "cheapest" ? "Cheapest first" : "Most trusted first"}
           </Pill>
           {["All", "bus", "keke", "taxi"].map((v) => (
             <Pill
@@ -346,7 +344,7 @@ const SearchResults = () => {
               active={selectedVehicle.toLowerCase() === v.toLowerCase()}
               onClick={() => setSelectedVehicle(v)}
             >
-              <span className="capitalize">{v}</span>
+              <span>{v === "All" ? "All" : v === "bus" ? "Danfo" : v === "keke" ? "Keke" : "Taxi"}</span>
             </Pill>
           ))}
         </div>
@@ -359,9 +357,9 @@ const SearchResults = () => {
             <SkeletonCard />
           </div>
         ) : isError ? (
-          <div className="p-6 bg-red-50 text-red-600 rounded-2xl text-center text-sm border border-red-100">
+          <div className="rounded-2xl border border-danger/20 bg-danger-50 p-5 text-center text-sm text-danger">
             <p className="m-0 font-medium">
-              Failed to fetch routes from server: {(error as any)?.message || "Network error"}.
+              Couldn't load routes. {error?.message || "Check your connection."}
             </p>
             <button
               onClick={() => clearFilters()}
@@ -372,7 +370,7 @@ const SearchResults = () => {
           </div>
         ) : hasResults ? (
           <div className="flex flex-col gap-4">
-            <div className="flex flex-col gap-4">
+            <div className="flex flex-col gap-3">
               {sortedAndFiltered.map((route) => (
                 <RouteCard
                   key={route._id}
@@ -385,23 +383,17 @@ const SearchResults = () => {
 
             {/* Bottom helper card below results list */}
             <div className="flex flex-col items-center gap-2.5 pt-6 pb-8 text-center">
-              <div className="w-12 h-12 rounded-full bg-[#F4F1EE] flex items-center justify-center text-[#747878] shadow-2xs">
-                <Map className="w-5 h-5 text-[#747878]" />
-              </div>
-              <div className="flex flex-col gap-0.5">
-                <p className="text-sm font-semibold text-[#747878] m-0">
-                  Don't see your specific corridor?
-                </p>
-                <p className="text-xs text-[#A4A7A7] leading-relaxed max-w-xs m-0">
-                  You can contribute new routes to help fellow commuters.
-                </p>
-              </div>
+              <span className="flex h-12 w-12 items-center justify-center rounded-full bg-white text-ink-muted ring-1 ring-line">
+                <Map className="h-5 w-5" />
+              </span>
+              <p className="m-0 font-semibold text-ink">Know a route we're missing?</p>
+              <p className="m-0 max-w-xs text-sm text-ink-muted">Add it and every rider on that trip benefits.</p>
               <button
                 type="button"
                 onClick={() => setShowCreateModal(true)}
-                className="mt-1 text-xs font-bold text-[#005047] hover:underline"
+                className="mt-1 rounded-full border border-line bg-white px-4 py-2 text-sm font-medium text-ink hover:border-ink-faint"
               >
-                + Create a new route
+                Add a route
               </button>
             </div>
           </div>

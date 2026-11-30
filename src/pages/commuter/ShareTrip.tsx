@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../../contexts/AuthContext";
@@ -11,14 +11,22 @@ import {
   Toast,
   ConfirmRouteModal,
 } from "../../components";
-import { useCreateTrip, useStartTrip, useEndTrip } from "../../hooks/useTrips";
-import { ROUTE_QUERY_KEYS } from "../../hooks/useRoutes";
-import { shareTrip } from "../../services/trips";
+import { useCreateTrip, useStartTrip, useEndTrip, useTrip } from "../../hooks/useTrips";
+import { useToast } from "../../hooks/useToast";
+import {
+  shareTrip,
+  endTrip,
+  getStoredActiveTrip,
+  storeActiveTrip,
+  clearStoredActiveTrip,
+  type StoredActiveTrip,
+} from "../../services/trips";
 import {
   getSessionConfirmed,
   recordSessionConfirmed,
 } from "../../services/confirmations";
-import { getSocket } from "../../lib/socket";
+import { getSocket, disconnectSocket } from "../../lib/socket";
+import TrustedContactsShare from "../../components/TrustedContactsShare";
 import type { Trip } from "../../types/trips";
 
 // ─── Icons ─────────────────────────────────────────────────────────────────────
@@ -70,7 +78,7 @@ const CopyIcon = () => (
 );
 
 const CheckCircleIcon = () => (
-  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#00C9A7" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#10A58A" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <path d="M22 11.08V12a10 10 0 11-5.93-9.14" />
     <polyline points="22 4 12 14.01 9 11.01" />
   </svg>
@@ -94,15 +102,43 @@ const ShareIcon = () => (
 
 // ─── Step definitions ──────────────────────────────────────────────────────────
 
-type Step = "prepare" | "sharing" | "done";
+type Step = "prepare" | "resume" | "sharing" | "done";
 
 // ─── Page ──────────────────────────────────────────────────────────────────────
+
+/** Extracts the first number from strings like "₦200 – ₦500" or "₦1,200". */
+function parseFirstFare(fare?: string): number | undefined {
+  if (typeof fare !== "string") return undefined;
+  const match = fare.replace(/,/g, "").match(/\d+(?:\.\d+)?/);
+  if (!match) return undefined;
+  const value = Number(match[0]);
+  return Number.isFinite(value) && value > 0 ? value : undefined;
+}
+
+type GeoStatus = "idle" | "waiting" | "active" | "error";
+
+function describeGeoError(err: GeolocationPositionError): string {
+  switch (err.code) {
+    case err.PERMISSION_DENIED:
+      return "Location permission was denied. Allow location access for this site so your contacts can follow your trip.";
+    case err.POSITION_UNAVAILABLE:
+      return "Your location is currently unavailable. Check that GPS/location services are turned on.";
+    case err.TIMEOUT:
+      return "Still waiting for a GPS fix. Move somewhere with a clearer view of the sky.";
+    default:
+      return "Could not read your location.";
+  }
+}
 
 const ShareTrip = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const queryClient = useQueryClient();
   const { session } = useAuth();
+
+  // Previously started trip in this browser session (survives refresh)
+  // Kept in state (not just read at mount) so it always matches what's persisted.
+  const [storedTrip, setStoredTrip] = useState(() => getStoredActiveTrip());
 
   // Route data passed via location.state from RouteDetails
   const stateRoute = location.state as {
@@ -112,28 +148,75 @@ const ShareTrip = () => {
     routeId?: string;
   } | null;
 
-  const origin      = stateRoute?.origin      ?? "–";
-  const destination = stateRoute?.destination ?? "–";
-  const fare        = stateRoute?.fare        ?? "–";
-  const routeId     = stateRoute?.routeId;
 
-  const now = new Date().toLocaleTimeString("en-US", {
-    hour: "numeric",
-    minute: "2-digit",
-    hour12: true,
-  });
+  const [now] = useState(() =>
+    new Date().toLocaleTimeString("en-US", {
+      hour: "numeric",
+      minute: "2-digit",
+      hour12: true,
+    })
+  );
 
   // ── State ──────────────────────────────────────────────────────────────────
-  const [step, setStep]           = useState<Step>("prepare");
-  const [activeTrip, setActiveTrip] = useState<Trip | null>(null);
+  const [step, setStep]           = useState<Step>(storedTrip ? "resume" : "prepare");
+
+  // While a restored trip is shown, display its details; otherwise the route passed in
+  const restored = step !== "prepare" && storedTrip ? storedTrip : null;
+  const origin      = restored?.origin      ?? stateRoute?.origin      ?? "–";
+  const destination = restored?.destination ?? stateRoute?.destination ?? "–";
+  const fare        = restored?.fare        ?? stateRoute?.fare        ?? "–";
+  const routeId     = restored?.routeId     ?? stateRoute?.routeId;
+  const [activeTrip, setActiveTrip] = useState<Trip | null>(() =>
+    storedTrip
+      ? ({
+          ...(storedTrip.trip ?? {}),
+          _id: storedTrip.tripId,
+          shareToken: storedTrip.shareToken,
+          routeId: storedTrip.routeId ?? storedTrip.trip?.routeId ?? "",
+          status: "active",
+        } as Trip)
+      : null
+  );
   const [sharePayload, setSharePayload] = useState<{
     shareToken: string;
     shareUrl: string;
     whatsappMessage: string;
-  } | null>(null);
+  } | null>(() =>
+    storedTrip
+      ? {
+          shareToken: storedTrip.shareToken,
+          shareUrl: storedTrip.shareUrl,
+          whatsappMessage: storedTrip.whatsappMessage,
+        }
+      : null
+  );
   const [copied, setCopied]       = useState(false);
-  const [toastMsg, setToastMsg]   = useState<string | null>(null);
+  const { toastMessage: toastMsg, showToast } = useToast(3500);
   const [endConfirm, setEndConfirm] = useState(false);
+  const [isStarting, setIsStarting] = useState(false);
+  const startingRef = useRef(false);
+  const endingRef = useRef(false);
+
+  // ── Geolocation state ──────────────────────────────────────────────────────
+  const geoSupported = typeof navigator !== "undefined" && "geolocation" in navigator;
+  const [geoStatus, setGeoStatus] = useState<GeoStatus>("idle");
+  const [geoError, setGeoError] = useState<string | null>(null);
+  const watchIdRef = useRef<number | null>(null);
+
+  const stopWatch = () => {
+    if (watchIdRef.current !== null && geoSupported) {
+      navigator.geolocation.clearWatch(watchIdRef.current);
+    }
+    watchIdRef.current = null;
+  };
+
+  // Verify a resumed trip is still active on the server
+  const { data: resumedTripData } = useTrip(step === "resume" ? storedTrip?.tripId : undefined);
+  const resumedTripEnded =
+    step === "resume" &&
+    Boolean(resumedTripData) &&
+    resumedTripData?.status !== "active" &&
+    resumedTripData?.status !== "planned";
 
   // ── Route Confirmation State ────────────────────────────────────────────────
   const effectiveRouteId = activeTrip?.routeId || routeId;
@@ -142,20 +225,13 @@ const ShareTrip = () => {
   const calculatedFare =
     activeTrip && (activeTrip.fareLow || activeTrip.fareHigh)
       ? Math.round(((activeTrip.fareLow || 0) + (activeTrip.fareHigh || 0)) / 2)
-      : typeof fare === "string" && !isNaN(Number(fare.replace(/[^\d]/g, ""))) && Number(fare.replace(/[^\d]/g, "")) > 0
-      ? Number(fare.replace(/[^\d]/g, ""))
-      : undefined;
+      : parseFirstFare(fare);
 
   const [isConfirmModalOpen, setIsConfirmModalOpen] = useState(false);
-  const [isSessionConfirmed, setIsSessionConfirmed] = useState<boolean>(() =>
-    getSessionConfirmed(effectiveRouteId)
-  );
-
-  useEffect(() => {
-    if (effectiveRouteId) {
-      setIsSessionConfirmed(getSessionConfirmed(effectiveRouteId));
-    }
-  }, [effectiveRouteId]);
+  const [confirmedRouteId, setConfirmedRouteId] = useState<string | null>(null);
+  const isSessionConfirmed =
+    Boolean(effectiveRouteId) &&
+    (confirmedRouteId === effectiveRouteId || getSessionConfirmed(effectiveRouteId));
 
   // ── Mutations ──────────────────────────────────────────────────────────────
   const createTripMutation = useCreateTrip();
@@ -164,34 +240,31 @@ const ShareTrip = () => {
 
   // ── Derived ───────────────────────────────────────────────────────────────
   const isBusy =
+    isStarting ||
     createTripMutation.isPending ||
     startTripMutation.isPending ||
     endTripMutation.isPending;
 
-  // ── Show toast helper ──────────────────────────────────────────────────────
-  const showToast = (msg: string) => {
-    setToastMsg(msg);
-    setTimeout(() => setToastMsg(null), 3500);
-  };
+  // Disconnect the sender socket when leaving the page
+  useEffect(() => () => disconnectSocket(), []);
 
-  // ── No routeId guard ──────────────────────────────────────────────────────
-  useEffect(() => {
-    if (!routeId) {
-      showToast("No route selected. Please choose a route first.");
-    }
-  }, [routeId]);
-
-  // ─── Step 1 → 2: Create trip + start it + fetch share payload ──────────────
+  // ─── Step 1 → 2: Create trip + start it + fetch share payload (one guarded flow)
   const handleStartSharing = async () => {
+    if (startingRef.current || isBusy) return;
     if (!routeId) {
       showToast("No route selected. Go back and pick a route.");
       return;
     }
 
+    startingRef.current = true;
+    setIsStarting(true);
+    let createdTripId: string | null = null;
+
     try {
       // 1. Create the trip record
       const createRes = await createTripMutation.mutateAsync(routeId);
       const trip = createRes.trip;
+      createdTripId = trip._id;
 
       // 2. Immediately start the trip so live tracking is enabled
       await startTripMutation.mutateAsync(trip._id);
@@ -201,24 +274,69 @@ const ShareTrip = () => {
 
       const shareToken = shareRes.share.shareToken;
       // Construct guaranteed valid URL from window.location.origin
-      const validShareUrl = `${window.location.origin}/trip/${shareToken}`;
-      const cleanWhatsappMessage = (shareRes.share.whatsappMessage || "").replace(
-        /undefined\/trip\/\w+/g,
-        validShareUrl
-      );
+      const validShareUrl = `${window.location.origin}/trip/${encodeURIComponent(shareToken)}`;
+      // The app appends its own tracking link, so drop the server's link line
+      const cleanWhatsappMessage = (shareRes.share.whatsappMessage || "")
+        .replace(/undefined\/trip\/\w+/g, validShareUrl)
+        .split("\n")
+        .filter((line) => !line.startsWith("Follow my trip live:"))
+        .join("\n")
+        .replace(/\n{3,}/g, "\n\n")
+        .trim();
 
-      setActiveTrip({ ...trip, status: "active", shareToken });
+      const nextTrip: Trip = { ...trip, status: "active", shareToken };
+      const entry: StoredActiveTrip = {
+        tripId: trip._id,
+        shareToken,
+        routeId: trip.routeId || routeId,
+        shareUrl: validShareUrl,
+        whatsappMessage: cleanWhatsappMessage,
+        origin,
+        destination,
+        fare,
+        trip: nextTrip,
+      };
+      storeActiveTrip(entry);
+      setStoredTrip(entry);
+      setActiveTrip(nextTrip);
       setSharePayload({
-        ...shareRes.share,
         shareToken,
         shareUrl: validShareUrl,
         whatsappMessage: cleanWhatsappMessage,
       });
+      setGeoStatus("waiting");
+      setGeoError(null);
       setStep("sharing");
     } catch (err: unknown) {
+      // Clean up an orphaned trip if creation succeeded but start/share failed
+      if (createdTripId) {
+        try {
+          await endTrip(createdTripId);
+        } catch (cleanupErr) {
+          console.warn("[ShareTrip] Failed to clean up orphaned trip:", cleanupErr);
+        }
+      }
       const msg = err instanceof Error ? err.message : "Something went wrong.";
       showToast(msg);
+    } finally {
+      startingRef.current = false;
+      setIsStarting(false);
     }
+  };
+
+  // ─── Resume a trip restored from sessionStorage ────────────────────────────
+  const handleResume = () => {
+    setGeoStatus("waiting");
+    setGeoError(null);
+    setStep("sharing");
+  };
+
+  const handleDiscardStoredTrip = () => {
+    clearStoredActiveTrip();
+    setStoredTrip(null);
+    setActiveTrip(null);
+    setSharePayload(null);
+    setStep("prepare");
   };
 
   // ─── Live Location Broadcasting via Socket.IO ──────────────────────────────
@@ -226,6 +344,7 @@ const ShareTrip = () => {
     if (step !== "sharing" || !activeTrip?.shareToken || activeTrip.status !== "active") {
       return;
     }
+    if (!geoSupported) return;
 
     const socket = getSocket();
     if (!socket.connected) {
@@ -238,6 +357,8 @@ const ShareTrip = () => {
 
     const sendLocation = (pos: GeolocationPosition) => {
       const { latitude, longitude } = pos.coords;
+      setGeoStatus("active");
+      setGeoError(null);
       // Broadcast if coordinates moved by ~10m or on first position
       if (
         lastLat === null ||
@@ -254,29 +375,32 @@ const ShareTrip = () => {
       }
     };
 
-    let watchId: number | null = null;
-    if ("geolocation" in navigator) {
-      // Send immediate initial position
-      navigator.geolocation.getCurrentPosition(
-        sendLocation,
-        (err) => console.warn("Geolocation initial error:", err),
-        { enableHighAccuracy: true, timeout: 10000, maximumAge: 5000 }
-      );
+    const handleGeoError = (err: GeolocationPositionError) => {
+      console.warn("Geolocation error:", err);
+      setGeoError(describeGeoError(err));
+      setGeoStatus(err.code === err.TIMEOUT ? "waiting" : "error");
+    };
 
-      // Continuously watch moving position
-      watchId = navigator.geolocation.watchPosition(
-        sendLocation,
-        (err) => console.warn("Geolocation watch error:", err),
-        { enableHighAccuracy: true, timeout: 10000, maximumAge: 5000 }
-      );
-    }
+    // Send immediate initial position
+    navigator.geolocation.getCurrentPosition(sendLocation, handleGeoError, {
+      enableHighAccuracy: true,
+      timeout: 10000,
+      maximumAge: 5000,
+    });
+
+    // Continuously watch moving position
+    const watchId = navigator.geolocation.watchPosition(sendLocation, handleGeoError, {
+      enableHighAccuracy: true,
+      timeout: 10000,
+      maximumAge: 5000,
+    });
+    watchIdRef.current = watchId;
 
     return () => {
-      if (watchId !== null) {
-        navigator.geolocation.clearWatch(watchId);
-      }
+      navigator.geolocation.clearWatch(watchId);
+      if (watchIdRef.current === watchId) watchIdRef.current = null;
     };
-  }, [step, activeTrip?.shareToken, activeTrip?.status]);
+  }, [step, activeTrip?.shareToken, activeTrip?.status, geoSupported]);
 
   // ─── Open WhatsApp with pre-filled message ────────────────────────────────
   const handleWhatsApp = () => {
@@ -301,14 +425,22 @@ const ShareTrip = () => {
 
   // ─── End trip ─────────────────────────────────────────────────────────────
   const handleEndTrip = async () => {
-    if (!activeTrip) return;
+    if (!activeTrip || endingRef.current) return;
+    endingRef.current = true;
     setEndConfirm(false);
     try {
+      // 1. End on the server first so the trip status is authoritative
+      await endTripMutation.mutateAsync(activeTrip._id);
+
+      // 2. Then tell viewers sharing has stopped
       const socket = getSocket();
       if (socket.connected && activeTrip.shareToken) {
         socket.emit("stopLocationSharing", activeTrip.shareToken);
       }
-      await endTripMutation.mutateAsync(activeTrip._id);
+
+      clearStoredActiveTrip();
+      setStoredTrip(null);
+      setGeoStatus("idle");
       setStep("done");
       const targetRouteId = activeTrip.routeId || routeId;
       if (targetRouteId && !getSessionConfirmed(targetRouteId)) {
@@ -317,12 +449,19 @@ const ShareTrip = () => {
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Could not end trip.";
       showToast(msg);
+      // Tracking is paused; let the user retry ending or resume sharing
+      setGeoStatus("idle");
+      setStep("resume");
+    } finally {
+      // Always stop the GPS watch, whether or not ending succeeded
+      stopWatch();
+      endingRef.current = false;
     }
   };
 
   // ─── Render ────────────────────────────────────────────────────────────────
   return (
-    <div className="flex flex-col min-h-dvh bg-[#F5F5F0]">
+    <div className="flex flex-col min-h-dvh bg-surface">
       <BottomNavBar items={DEFAULT_NAV_ITEMS} />
 
       {/* ── Sub-header ──────────────────────────────────────────────────────── */}
@@ -334,15 +473,16 @@ const ShareTrip = () => {
           <div className="flex items-center gap-3">
             <button
               onClick={() => navigate(-1)}
-              className="p-1.5 -ml-1.5 rounded-lg text-[#1C1B1B] hover:bg-black/5 active:scale-95 transition-all cursor-pointer"
+              className="p-1.5 -ml-1.5 rounded-lg text-ink hover:bg-black/5 active:scale-95 transition-all cursor-pointer"
               aria-label="Go back"
             >
               <BackIcon />
             </button>
             <div>
-              <h1 className="text-base font-semibold text-[#1C1B1B] m-0">Share Trip</h1>
-              <p className="text-xs text-[#747878] m-0">
+              <h1 className="text-base font-semibold text-ink m-0">Share Trip</h1>
+              <p className="text-xs text-ink-muted m-0">
                 {step === "prepare" && "Start your trip and get a live tracking link."}
+                {step === "resume"  && "You have a trip in progress. Resume sharing or end it."}
                 {step === "sharing" && "Your trip is live — share the link with your contacts."}
                 {step === "done"    && "Trip completed. Stay safe!"}
               </p>
@@ -350,7 +490,7 @@ const ShareTrip = () => {
           </div>
 
           {session?.user && (
-            <div className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white border border-black/5 text-xs text-[#444748] shadow-2xs">
+            <div className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white border border-black/5 text-xs text-ink-soft shadow-2xs">
               <ProfileIcon />
               <span className="font-medium truncate max-w-35">
                 {session.user.fullName || "Commuter"}
@@ -370,11 +510,11 @@ const ShareTrip = () => {
 
           {/* ── Route card ──────────────────────────────────────────────────── */}
           <div className="w-full lg:w-80 shrink-0 flex flex-col gap-4">
-            <div className="bg-[#00C9A7] rounded-2xl p-5 flex flex-col gap-4">
+            <div className="bg-brand-500 rounded-2xl p-5 flex flex-col gap-4">
               <div className="flex items-start justify-between gap-3">
                 <div className="flex flex-col gap-1.5">
-                  <span className="text-[10px] font-bold tracking-widest uppercase text-[#005047]">
-                    {step === "sharing" ? "Active Trip" : step === "done" ? "Completed Trip" : "Selected Route"}
+                  <span className="text-[10px] font-bold text-brand-700">
+                    {step === "sharing" || step === "resume" ? "Active Trip" : step === "done" ? "Completed Trip" : "Selected Route"}
                   </span>
                   <div className="flex items-center gap-2 text-white font-bold text-lg flex-wrap">
                     <span>{origin}</span>
@@ -382,7 +522,7 @@ const ShareTrip = () => {
                     <span>{destination}</span>
                   </div>
                 </div>
-                <div className="flex items-center gap-1.5 bg-[#1C1B1B] text-white text-xs font-semibold px-3 py-1.5 rounded-full shrink-0">
+                <div className="flex items-center gap-1.5 bg-ink text-white text-xs font-semibold px-3 py-1.5 rounded-full shrink-0">
                   <ClockIcon />
                   <span>{now}</span>
                 </div>
@@ -395,22 +535,32 @@ const ShareTrip = () => {
               {/* Status badge */}
               {step !== "prepare" && (
                 <div className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-bold w-fit ${
-                  step === "sharing" ? "bg-white/20 text-white" : "bg-white/10 text-white/80"
+                  step === "sharing" && geoStatus === "active" ? "bg-white/20 text-white" : "bg-white/10 text-white/80"
                 }`}>
-                  <span className={`w-2 h-2 rounded-full ${step === "sharing" ? "bg-white animate-pulse" : "bg-white/50"}`} />
-                  {step === "sharing" ? "Live — Tracking Active" : "Trip Ended"}
+                  <span className={`w-2 h-2 rounded-full ${step === "sharing" && geoStatus === "active" ? "bg-white animate-pulse" : "bg-white/50"}`} />
+                  {step === "done"
+                    ? "Trip Ended"
+                    : step === "resume"
+                    ? "Tracking Paused"
+                    : geoStatus === "active"
+                    ? "Live — Tracking Active"
+                    : geoStatus === "error" || !geoSupported
+                    ? "Location Unavailable"
+                    : "Waiting for GPS…"}
                 </div>
               )}
             </div>
 
             {/* Safety notice */}
-            <div className="flex items-start gap-3 bg-[#005047] text-white rounded-xl p-4">
-              <span className="shrink-0 mt-0.5 text-[#79F7E3]">
+            <div className="flex items-start gap-3 bg-brand-700 text-white rounded-xl p-4">
+              <span className="shrink-0 mt-0.5 text-brand-100">
                 <ShieldIcon />
               </span>
               <p className="text-xs leading-relaxed text-white/90">
                 {step === "prepare"
                   ? "Starting a trip generates a live tracking link. Anyone with the link can follow your journey until you end it."
+                  : step === "resume"
+                  ? "Your trip is still active but your location is not being shared. Resume sharing or end the trip."
                   : step === "sharing"
                   ? "Your trip is live. Share the link via WhatsApp or copy it to send through any channel."
                   : "Your trip has ended. The tracking link is no longer active."}
@@ -434,17 +584,17 @@ const ShareTrip = () => {
                       { n: "4", text: "When you arrive, tap \"End Trip\" to stop sharing." },
                     ].map(({ n, text }) => (
                       <li key={n} className="flex items-start gap-3">
-                        <span className="w-6 h-6 rounded-full bg-[#00C9A7]/15 text-[#005047] text-xs font-bold flex items-center justify-center shrink-0">
+                        <span className="w-6 h-6 rounded-full bg-brand-500/15 text-brand-700 text-xs font-bold flex items-center justify-center shrink-0">
                           {n}
                         </span>
-                        <span className="text-sm text-[#444748]">{text}</span>
+                        <span className="text-sm text-ink-soft">{text}</span>
                       </li>
                     ))}
                   </ol>
                 </section>
 
                 {!routeId && (
-                  <div className="bg-[#FEF7E0] border border-[#FFC72C]/40 rounded-xl p-4 text-xs text-[#6F5400] font-medium">
+                  <div className="bg-brand-50 border border-brand-600/40 rounded-xl p-4 text-xs text-brand-700 font-medium">
                     No route selected. Please go back and open a route first, then tap "Share Trip".
                   </div>
                 )}
@@ -464,23 +614,91 @@ const ShareTrip = () => {
               </div>
             )}
 
+            {/* ── STEP: resume (restored from this browser session) ───────────── */}
+            {step === "resume" && (
+              <div className="flex flex-col gap-5">
+                {resumedTripEnded ? (
+                  <section className="bg-white rounded-2xl p-5 border border-black/5 flex flex-col gap-3">
+                    <SectionLabel>Trip already ended</SectionLabel>
+                    <p className="text-sm text-ink-soft m-0">
+                      Your previous trip is no longer active. You can start a new trip.
+                    </p>
+                    <PrimaryButton width="full" onClick={handleDiscardStoredTrip}>
+                      Start a New Trip
+                    </PrimaryButton>
+                  </section>
+                ) : (
+                  <>
+                    <section className="bg-white rounded-2xl p-5 border border-black/5 flex flex-col gap-3">
+                      <SectionLabel>Trip in progress</SectionLabel>
+                      <p className="text-sm text-ink-soft m-0">
+                        Your trip is still active. Resume sharing your live location, or end the trip if you have arrived.
+                      </p>
+                      {sharePayload?.shareUrl && (
+                        <span className="text-xs text-ink-soft break-all font-mono bg-surface rounded-xl px-4 py-3 border border-black/5">
+                          {sharePayload.shareUrl}
+                        </span>
+                      )}
+                    </section>
+                    <PrimaryButton width="full" onClick={handleResume} disabled={isBusy}>
+                      <ShareIcon />
+                      Resume Sharing
+                    </PrimaryButton>
+                    <button
+                      type="button"
+                      onClick={handleEndTrip}
+                      disabled={isBusy}
+                      className="w-full flex items-center justify-center gap-2 px-5 py-3.5 rounded-xl border-2 border-danger/40 bg-danger-50 text-danger text-sm font-bold hover:bg-danger/10 active:scale-[0.98] transition-all disabled:opacity-60"
+                    >
+                      <StopIcon />
+                      {isBusy ? "Ending trip…" : "End Trip"}
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+
             {/* ── STEP: sharing ─────────────────────────────────────────────── */}
             {step === "sharing" && sharePayload && (
               <div className="flex flex-col gap-5">
+
+                {/* Location status */}
+                {(!geoSupported || geoError) && (
+                  <div
+                    role="alert"
+                    className={`rounded-xl p-4 text-xs font-medium border ${
+                      !geoSupported || geoStatus === "error"
+                        ? "bg-danger-50 border-danger/20 text-danger"
+                        : "bg-brand-50 border-brand-600/40 text-brand-700"
+                    }`}
+                  >
+                    {!geoSupported
+                      ? "This browser does not support location sharing, so your contacts will not see your live position."
+                      : geoError}
+                  </div>
+                )}
+                {geoSupported && geoStatus === "waiting" && !geoError && (
+                  <div role="status" className="rounded-xl p-4 text-xs font-medium bg-brand-50 border border-brand-600/40 text-brand-700">
+                    Waiting for your first GPS position…
+                  </div>
+                )}
+                <p className="text-xs text-ink-muted m-0">
+                  Keep this page open with your screen on — live tracking pauses if your phone locks or you switch apps.
+                </p>
 
                 {/* Share link card */}
                 <section className="bg-white rounded-2xl p-5 border border-black/5 flex flex-col gap-4">
                   <SectionLabel>Your Live Tracking Link</SectionLabel>
 
                   {/* URL display */}
-                  <div className="flex items-center gap-2 bg-[#F4F1EE] rounded-xl px-4 py-3 border border-black/5">
-                    <span className="text-xs text-[#444748] flex-1 break-all font-mono leading-relaxed">
+                  <div className="flex items-center gap-2 bg-surface rounded-xl px-4 py-3 border border-black/5">
+                    <span className="text-xs text-ink-soft flex-1 break-all font-mono leading-relaxed">
                       {sharePayload.shareUrl}
                     </span>
                     <button
                       type="button"
                       onClick={handleCopyLink}
-                      className="shrink-0 p-2 rounded-lg bg-white border border-black/10 text-[#1C1B1B] hover:bg-[#00C9A7]/10 hover:border-[#00C9A7]/40 transition-all active:scale-95"
+                      className="shrink-0 p-2 rounded-lg bg-white border border-black/10 text-ink hover:bg-brand-500/10 hover:border-brand-500/40 transition-all active:scale-95"
                       aria-label="Copy link"
                     >
                       {copied ? <CheckCircleIcon /> : <CopyIcon />}
@@ -488,7 +706,7 @@ const ShareTrip = () => {
                   </div>
 
                   {copied && (
-                    <p className="text-xs text-[#005047] font-semibold -mt-2">
+                    <p className="text-xs text-brand-700 font-semibold -mt-2">
                       ✓ Link copied to clipboard
                     </p>
                   )}
@@ -512,19 +730,25 @@ const ShareTrip = () => {
                   </SecondaryButton>
                 </section>
 
+                {activeTrip?._id && <TrustedContactsShare tripId={activeTrip._id} />}
+
                 {/* Trip info summary */}
                 <section className="bg-white rounded-2xl p-5 border border-black/5 flex flex-col gap-2">
                   <SectionLabel>Trip Summary</SectionLabel>
                   {activeTrip && (
                     <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
-                      <dt className="text-[#747878] text-xs">Vehicle</dt>
-                      <dd className="font-semibold text-[#1C1B1B] capitalize m-0">{activeTrip.vehicleType}</dd>
-                      <dt className="text-[#747878] text-xs">Boarding</dt>
-                      <dd className="font-semibold text-[#1C1B1B] m-0">{activeTrip.boardingPoint.name}</dd>
-                      <dt className="text-[#747878] text-xs">Drop-off</dt>
-                      <dd className="font-semibold text-[#1C1B1B] m-0">{activeTrip.dropOffPoint.name}</dd>
-                      <dt className="text-[#747878] text-xs">Fare range</dt>
-                      <dd className="font-semibold text-[#1C1B1B] m-0">₦{activeTrip.fareLow} – ₦{activeTrip.fareHigh}</dd>
+                      <dt className="text-ink-muted text-xs">Vehicle</dt>
+                      <dd className="font-semibold text-ink capitalize m-0">{activeTrip.vehicleType || "—"}</dd>
+                      <dt className="text-ink-muted text-xs">Boarding</dt>
+                      <dd className="font-semibold text-ink m-0">{activeTrip.boardingPoint?.name || activeTrip.origin?.name || "—"}</dd>
+                      <dt className="text-ink-muted text-xs">Drop-off</dt>
+                      <dd className="font-semibold text-ink m-0">{activeTrip.dropOffPoint?.name || activeTrip.destination?.name || "—"}</dd>
+                      <dt className="text-ink-muted text-xs">Fare range</dt>
+                      <dd className="font-semibold text-ink m-0">
+                        {activeTrip.fareLow != null && activeTrip.fareHigh != null
+                          ? `₦${activeTrip.fareLow} – ₦${activeTrip.fareHigh}`
+                          : fare}
+                      </dd>
                     </dl>
                   )}
                 </section>
@@ -534,15 +758,15 @@ const ShareTrip = () => {
                   <button
                     type="button"
                     onClick={() => setEndConfirm(true)}
-                    className="w-full flex items-center justify-center gap-2 px-5 py-3.5 rounded-xl border-2 border-[#BA1A1A]/40 bg-[#FCE8E6] text-[#BA1A1A] text-sm font-bold hover:bg-[#BA1A1A]/10 active:scale-[0.98] transition-all"
+                    className="w-full flex items-center justify-center gap-2 px-5 py-3.5 rounded-xl border-2 border-danger/40 bg-danger-50 text-danger text-sm font-bold hover:bg-danger/10 active:scale-[0.98] transition-all"
                     disabled={isBusy}
                   >
                     <StopIcon />
                     {isBusy ? "Ending trip…" : "End Trip"}
                   </button>
                 ) : (
-                  <div className="flex flex-col gap-3 bg-[#FCE8E6] rounded-2xl p-4 border border-[#BA1A1A]/20">
-                    <p className="text-sm font-semibold text-[#BA1A1A] m-0">
+                  <div className="flex flex-col gap-3 bg-danger-50 rounded-2xl p-4 border border-danger/20">
+                    <p className="text-sm font-semibold text-danger m-0">
                       Are you sure you want to end this trip? The tracking link will stop working.
                     </p>
                     <div className="flex gap-3">
@@ -550,14 +774,14 @@ const ShareTrip = () => {
                         type="button"
                         onClick={handleEndTrip}
                         disabled={isBusy}
-                        className="flex-1 py-2.5 rounded-xl bg-[#BA1A1A] text-white text-sm font-bold hover:bg-[#9B1717] transition-colors disabled:opacity-60"
+                        className="flex-1 py-2.5 rounded-xl bg-danger text-white text-sm font-bold hover:bg-danger transition-colors disabled:opacity-60"
                       >
                         {isBusy ? "Ending…" : "Yes, End Trip"}
                       </button>
                       <button
                         type="button"
                         onClick={() => setEndConfirm(false)}
-                        className="flex-1 py-2.5 rounded-xl bg-white border border-black/10 text-[#1C1B1B] text-sm font-semibold hover:bg-neutral-50 transition-colors"
+                        className="flex-1 py-2.5 rounded-xl bg-white border border-black/10 text-ink text-sm font-semibold hover:bg-neutral-50 transition-colors"
                       >
                         Keep Sharing
                       </button>
@@ -571,12 +795,12 @@ const ShareTrip = () => {
             {step === "done" && (
               <div className="flex flex-col gap-5">
                 <section className="bg-white rounded-2xl p-6 border border-black/5 flex flex-col items-center gap-4 text-center">
-                  <div className="w-14 h-14 rounded-full bg-[#00C9A7]/15 flex items-center justify-center">
+                  <div className="w-14 h-14 rounded-full bg-brand-500/15 flex items-center justify-center">
                     <CheckCircleIcon />
                   </div>
                   <div>
-                    <h2 className="text-base font-bold text-[#1C1B1B] m-0">Trip Completed</h2>
-                    <p className="text-xs text-[#747878] mt-1">
+                    <h2 className="text-base font-bold text-ink m-0">Trip Completed</h2>
+                    <p className="text-xs text-ink-muted mt-1">
                       Your tracking link has been deactivated. You arrived safely!
                     </p>
                   </div>
@@ -590,24 +814,24 @@ const ShareTrip = () => {
                   >
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex flex-col gap-1">
-                        <span className="text-[10px] font-bold uppercase tracking-wider text-[#005047]">
+                        <span className="text-[10px] font-bold text-brand-700">
                           Community Reliability
                         </span>
-                        <h3 id="confirm-route-section-heading" className="text-sm font-bold text-[#1C1B1B] m-0">
+                        <h3 id="confirm-route-section-heading" className="text-sm font-bold text-ink m-0">
                           Help other commuters
                         </h3>
-                        <p className="text-xs text-[#747878] m-0 leading-relaxed">
+                        <p className="text-xs text-ink-muted m-0 leading-relaxed">
                           Did you just use this route? Confirm the fare and your ride experience to keep corridor information accurate for everyone.
                         </p>
                       </div>
-                      <div className="w-9 h-9 rounded-xl bg-[#005047]/10 flex items-center justify-center text-[#005047] shrink-0">
+                      <div className="w-9 h-9 rounded-xl bg-brand-700/10 flex items-center justify-center text-brand-700 shrink-0">
                         <CheckCircleIcon />
                       </div>
                     </div>
 
                     <div className="pt-1">
                       {isSessionConfirmed ? (
-                        <div className="flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-[#E6FAF6] border border-[#00C9A7]/30 text-[#007A62] text-xs font-bold w-full select-none">
+                        <div className="flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-brand-50 border border-brand-500/30 text-brand-600 text-xs font-bold w-full select-none">
                           <CheckCircleIcon />
                           <span>Route Confirmed ✓</span>
                         </div>
@@ -650,12 +874,10 @@ const ShareTrip = () => {
           initialFare={calculatedFare}
           onSuccess={(response) => {
             if (effectiveRouteId && response?.route) {
-              queryClient.invalidateQueries({ queryKey: ROUTE_QUERY_KEYS.all });
-              queryClient.invalidateQueries({
-                queryKey: ROUTE_QUERY_KEYS.detail(effectiveRouteId),
-              });
+              // Invalidate every route query (all, search, detail)
+              queryClient.invalidateQueries({ queryKey: ["routes"] });
               recordSessionConfirmed(effectiveRouteId);
-              setIsSessionConfirmed(true);
+              setConfirmedRouteId(effectiveRouteId);
             }
             showToast("Thank you! Your confirmation helps improve this route's reliability.");
           }}

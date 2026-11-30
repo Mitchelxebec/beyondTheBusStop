@@ -19,6 +19,11 @@ export interface BusinessAnalyticsData {
   totalReviews: number;
   listingViews: DailyListingView[];
   commuterReach: CommuterReachItem[];
+  /**
+   * Per-star review counts. Not currently returned by the backend — the UI
+   * only renders a rating breakdown when this is present.
+   */
+  ratingBreakdown?: { stars: number; count: number }[];
 }
 
 export interface BusinessAnalyticsResponse {

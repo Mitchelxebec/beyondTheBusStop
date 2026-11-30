@@ -33,7 +33,7 @@ const Section = ({
       <h2 className={`text-sm font-bold ${dark ? "text-white" : "text-gray-900"}`}>{title}</h2>
       <p className={`text-xs mt-0.5 ${dark ? "text-white/50" : "text-gray-500"}`}>{description}</p>
     </div>
-    <div className={`p-5 flex flex-col gap-5 ${dark ? "bg-[#1A1A1A]" : "bg-white"}`}>
+    <div className={`p-5 flex flex-col gap-5 ${dark ? "bg-ink" : "bg-white"}`}>
       {children}
     </div>
   </section>
@@ -42,7 +42,7 @@ const Section = ({
 // ─── Row helper ──────────────────────────────────────────────────────────────
 const Row = ({ label, children }: { label: string; children: React.ReactNode }) => (
   <div className="flex flex-col gap-2">
-    <span className="text-[10px] font-bold tracking-widest uppercase text-gray-400">{label}</span>
+    <span className="text-[10px] font-bold text-gray-400">{label}</span>
     <div className="flex flex-wrap items-center gap-3">{children}</div>
   </div>
 );
@@ -60,9 +60,9 @@ const ComponentShowcase = () => {
   ];
 
   return (
-    <div className="min-h-screen bg-[#F5F5F0] pb-24">
+    <div className="min-h-screen bg-surface pb-24">
       {/* Sticky page title */}
-      <div className="sticky top-0 z-40 bg-[#F5F5F0]/90 backdrop-blur-sm border-b border-gray-200 px-5 py-4">
+      <div className="sticky top-0 z-40 bg-surface/90 backdrop-blur-sm border-b border-gray-200 px-5 py-4">
         <h1 className="text-lg font-bold text-gray-900">Component Showcase</h1>
         <p className="text-xs text-gray-500">Beyond the Bus Stop · UI library</p>
       </div>
@@ -178,7 +178,7 @@ const ComponentShowcase = () => {
             <BackButton label="Search Results" />
           </Row>
           <Row label="dark variant">
-            <div className="bg-[#1A1A1A] p-4 rounded-xl flex gap-4">
+            <div className="bg-ink p-4 rounded-xl flex gap-4">
               <BackButton dark />
               <BackButton dark label="Back" />
             </div>
@@ -197,7 +197,7 @@ const ComponentShowcase = () => {
             <NotificationBell hasUnread />
           </Row>
           <Row label="dark variant">
-            <div className="bg-[#1A1A1A] p-4 rounded-xl flex gap-4">
+            <div className="bg-ink p-4 rounded-xl flex gap-4">
               <NotificationBell dark />
               <NotificationBell dark hasUnread />
             </div>
@@ -243,10 +243,10 @@ const ComponentShowcase = () => {
           description="All-caps section heading with optional right action. Used on Home, Routes, Share Trip."
         >
           <SectionLabel>Quick Routes</SectionLabel>
-          <SectionLabel action={<button className="text-xs text-[#00C9A7] font-semibold">View All</button>}>
+          <SectionLabel action={<button className="text-xs text-brand-500 font-semibold">View All</button>}>
             Nearby Essentials
           </SectionLabel>
-          <SectionLabel action={<button className="text-xs text-[#F5B800] font-bold tracking-wide uppercase">Clear All</button>}>
+          <SectionLabel action={<button className="text-xs text-brand-600 font-bold">Clear All</button>}>
             Recently Viewed
           </SectionLabel>
         </Section>
@@ -277,7 +277,7 @@ const ComponentShowcase = () => {
                 </button>
                 <button
                   onClick={() => setStepDot((s) => Math.min(2, s + 1))}
-                  className="text-sm px-4 py-2 rounded-lg bg-[#F5B800] text-[#1A1A1A] font-semibold"
+                  className="text-sm px-4 py-2 rounded-lg bg-brand-600 text-white font-semibold"
                 >
                   Next
                 </button>
@@ -294,22 +294,22 @@ const ComponentShowcase = () => {
         >
           <p className="text-white/60 text-sm">
             The nav bar below this page is a live instance. It uses the{" "}
-            <code className="text-[#F5B800] text-xs bg-white/10 px-1 py-0.5 rounded">
+            <code className="text-brand-600 text-xs bg-white/10 px-1 py-0.5 rounded">
               NavLink
             </code>{" "}
             component from react-router-dom to automatically highlight the active route.
           </p>
           <div className="rounded-xl overflow-hidden border border-white/10">
-            <nav className="bg-[#1A1A1A] flex justify-around items-center h-16 px-2">
+            <nav className="bg-ink flex justify-around items-center h-16 px-2">
               {navItems.map(({ label, icon }, i) => (
                 <div
                   key={label}
                   className={`flex flex-col items-center gap-0.5 px-3 py-1 text-[10px] font-medium ${
-                    i === 0 ? "text-[#00C9A7]" : "text-white/40"
+                    i === 0 ? "text-brand-500" : "text-white/40"
                   }`}
                 >
                   <span className="text-xl leading-none">{icon}</span>
-                  <span className="uppercase tracking-wide">{label}</span>
+                  <span className="">{label}</span>
                 </div>
               ))}
             </nav>

@@ -30,7 +30,7 @@ const Onboarding2 = () => {
         <button
           type="button"
           onClick={() => navigate("/auth/role-select")}
-          className="text-xs font-semibold tracking-widest uppercase text-gray-400 hover:text-gray-600 transition-colors"
+          className="text-xs font-semibold text-gray-400 hover:text-gray-600 transition-colors"
         >
           Skip
         </button>
@@ -56,24 +56,24 @@ const Onboarding2 = () => {
           </div>
           <div className="relative z-10 bg-white rounded-2xl shadow-md border border-gray-100 p-3 w-44">
             <div className="flex items-center justify-between mb-2">
-              <span className="bg-[#00C9A7] text-white text-[10px] font-bold px-2.5 py-1 rounded-full">
+              <span className="bg-brand-500 text-white text-[10px] font-bold px-2.5 py-1 rounded-full">
                 Ojota → CMS
               </span>
-              <span className="w-6 h-6 rounded-full bg-[#F5B800] flex items-center justify-center">
-                <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#1A1A1A" strokeWidth="2.5" aria-hidden="true">
+              <span className="w-6 h-6 rounded-full bg-brand-600 flex items-center justify-center">
+                <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#111827" strokeWidth="2.5" aria-hidden="true">
                   <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
                 </svg>
               </span>
             </div>
             <div className="h-20 bg-gray-100 rounded-xl p-2">
               <svg viewBox="0 0 100 60" className="w-full h-full" aria-hidden="true">
-                <path d="M10 50 Q30 20 55 30 Q75 38 90 10" stroke="#1A1A1A" strokeWidth="3" fill="none" strokeDasharray="5 4" strokeLinecap="round" />
-                <circle cx="10" cy="50" r="5" fill="#1A1A1A" />
-                <circle cx="90" cy="10" r="5" fill="#1A1A1A" />
+                <path d="M10 50 Q30 20 55 30 Q75 38 90 10" stroke="#111827" strokeWidth="3" fill="none" strokeDasharray="5 4" strokeLinecap="round" />
+                <circle cx="10" cy="50" r="5" fill="#111827" />
+                <circle cx="90" cy="10" r="5" fill="#111827" />
               </svg>
             </div>
           </div>
-          <div className="absolute bottom-2 right-4 w-20 h-20 rounded-full bg-[#F5B800]/15" />
+          <div className="absolute bottom-2 right-4 w-20 h-20 rounded-full bg-brand-600/15" />
         </div>
       </div>
 
@@ -92,10 +92,10 @@ const Onboarding2 = () => {
         <div className="flex items-center justify-between w-full max-w-xs">
           <div className="flex items-center gap-2">
             <span className="w-2 h-2 rounded-full bg-gray-300" />
-            <span className="w-6 h-2 rounded-full bg-[#F5B800]" />
+            <span className="w-6 h-2 rounded-full bg-brand-600" />
             <span className="w-2 h-2 rounded-full bg-gray-300" />
           </div>
-          <span className="text-[10px] font-semibold tracking-widest uppercase text-gray-400">
+          <span className="text-[10px] font-semibold text-gray-400">
             Step 2 of 3
           </span>
         </div>

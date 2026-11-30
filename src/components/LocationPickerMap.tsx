@@ -1,7 +1,8 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { MapPin } from "lucide-react";
+import { LIGHT_TILE_URL, LIGHT_TILE_OPTIONS } from "../lib/mapTiles";
 
 interface LocationPickerMapProps {
   /** Called whenever the user moves the pin — provides the new lat/lng. */
@@ -36,6 +37,18 @@ const LocationPickerMap = ({
   const mapInstanceRef = useRef<L.Map | null>(null);
   const markerRef = useRef<L.Marker | null>(null);
 
+  // Always call the latest callback from the (mount-only) Leaflet handlers.
+  const onLocationChangeRef = useRef(onLocationChange);
+  useEffect(() => {
+    onLocationChangeRef.current = onLocationChange;
+  }, [onLocationChange]);
+
+  // Initial coords are only read once, when the map is created.
+  const [startCoords] = useState(() => ({
+    lat: initialCoords?.lat ?? DEFAULT_LAT,
+    lng: initialCoords?.lng ?? DEFAULT_LNG,
+  }));
+
   useEffect(() => {
     if (!mapContainerRef.current) return;
 
@@ -45,8 +58,8 @@ const LocationPickerMap = ({
       mapInstanceRef.current = null;
     }
 
-    const startLat = initialCoords?.lat ?? DEFAULT_LAT;
-    const startLng = initialCoords?.lng ?? DEFAULT_LNG;
+    const startLat = startCoords.lat;
+    const startLng = startCoords.lng;
 
     // 1. Initialise Map
     const map = L.map(mapContainerRef.current, {
@@ -58,10 +71,7 @@ const LocationPickerMap = ({
     mapInstanceRef.current = map;
 
     // 2. OpenStreetMap Tiles
-    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      maxZoom: 19,
-      subdomains: ["a", "b", "c"],
-    }).addTo(map);
+    L.tileLayer(LIGHT_TILE_URL, LIGHT_TILE_OPTIONS).addTo(map);
 
     // 3. Zoom Control (top-right, matching RouteMap pattern)
     L.control.zoom({ position: "topright" }).addTo(map);
@@ -81,7 +91,7 @@ const LocationPickerMap = ({
             display:flex;align-items:center;justify-content:center;
           ">
             <span style="transform:rotate(45deg);display:flex;align-items:center;justify-content:center;">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#1A1A1A" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#111827" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/>
                 <circle cx="12" cy="10" r="3"/>
               </svg>
@@ -101,18 +111,18 @@ const LocationPickerMap = ({
     markerRef.current = marker;
 
     // 6. Emit initial coords on mount
-    onLocationChange({ lat: startLat, lng: startLng });
+    onLocationChangeRef.current({ lat: startLat, lng: startLng });
 
     // 7. Emit coords on drag end
     marker.on("dragend", () => {
       const pos = marker.getLatLng();
-      onLocationChange({ lat: pos.lat, lng: pos.lng });
+      onLocationChangeRef.current({ lat: pos.lat, lng: pos.lng });
     });
 
     // 8. Click anywhere on the map to move the pin
     map.on("click", (e: L.LeafletMouseEvent) => {
       marker.setLatLng(e.latlng);
-      onLocationChange({ lat: e.latlng.lat, lng: e.latlng.lng });
+      onLocationChangeRef.current({ lat: e.latlng.lat, lng: e.latlng.lng });
     });
 
     // 9. Invalidate size after layout renders
@@ -126,12 +136,11 @@ const LocationPickerMap = ({
       mapInstanceRef.current = null;
       markerRef.current = null;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [startCoords]);
 
   return (
     <div
-      className={`relative w-full rounded-2xl overflow-hidden shadow-sm border border-black/8 bg-[#EDE8E3] ${className}`}
+      className={`relative w-full rounded-2xl overflow-hidden shadow-sm border border-black/8 bg-line ${className}`}
     >
       {/* Map Canvas */}
       <div
@@ -143,8 +152,8 @@ const LocationPickerMap = ({
       {/* "Adjust Pin" overlay — bottom centre, matching Figma */}
       <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-10 pointer-events-none">
         <div className="flex items-center gap-1.5 bg-white/95 backdrop-blur-md px-3 py-1.5 rounded-full border border-black/10 shadow-sm">
-          <MapPin className="w-3.5 h-3.5 text-[#F5B800] shrink-0" aria-hidden="true" />
-          <span className="text-[11px] font-semibold text-[#1C1B1B] whitespace-nowrap">
+          <MapPin className="w-3.5 h-3.5 text-brand-600 shrink-0" aria-hidden="true" />
+          <span className="text-[11px] font-semibold text-ink whitespace-nowrap">
             Drag pin or tap map to adjust
           </span>
         </div>
@@ -152,7 +161,7 @@ const LocationPickerMap = ({
 
       {/* OSM attribution — bottom right */}
       <div className="absolute bottom-3 right-3 z-10 pointer-events-none">
-        <span className="text-[9px] text-[#747878] bg-white/80 px-1.5 py-0.5 rounded">
+        <span className="text-[9px] text-ink-muted bg-white/80 px-1.5 py-0.5 rounded">
           © OpenStreetMap
         </span>
       </div>

@@ -30,7 +30,7 @@ const Onboarding3 = () => {
         <button
           type="button"
           onClick={() => navigate("/auth/role-select")}
-          className="text-xs font-semibold tracking-widest uppercase text-gray-400 hover:text-gray-600 transition-colors"
+          className="text-xs font-semibold text-gray-400 hover:text-gray-600 transition-colors"
         >
           Skip
         </button>
@@ -58,23 +58,23 @@ const Onboarding3 = () => {
             <svg width="72" height="72" viewBox="0 0 24 24" fill="none" aria-hidden="true">
               <path
                 d="M12 2L4 6v6c0 5.25 3.5 10.15 8 11 4.5-.85 8-5.75 8-11V6l-8-4z"
-                fill="#00C9A7" fillOpacity="0.15" stroke="#00C9A7" strokeWidth="1.5"
+                fill="#10A58A" fillOpacity="0.15" stroke="#10A58A" strokeWidth="1.5"
                 strokeLinecap="round" strokeLinejoin="round"
               />
               <path
                 d="M9.5 11.5c0-1.38 1.12-2.5 2.5-2.5s2.5 1.12 2.5 2.5c0 2.5-2.5 4-2.5 4s-2.5-1.5-2.5-4z"
-                fill="#F5B800"
+                fill="#0D8A74"
               />
             </svg>
           </div>
-          <div className="absolute top-8 right-8 w-9 h-9 rounded-full bg-[#F5B800] flex items-center justify-center shadow-sm">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#1A1A1A" strokeWidth="2" aria-hidden="true">
+          <div className="absolute top-8 right-8 w-9 h-9 rounded-full bg-brand-600 flex items-center justify-center shadow-sm">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#111827" strokeWidth="2" aria-hidden="true">
               <path strokeLinecap="round" strokeLinejoin="round" d="M17 21v-2a4 4 0 00-4-4H7a4 4 0 00-4 4v2" />
               <circle cx="10" cy="7" r="4" />
             </svg>
           </div>
-          <div className="absolute bottom-10 left-8 w-8 h-8 rounded-full bg-[#00C9A7]/20 border-2 border-[#00C9A7]/40 flex items-center justify-center">
-            <div className="w-2.5 h-2.5 rounded-full bg-[#00C9A7]" />
+          <div className="absolute bottom-10 left-8 w-8 h-8 rounded-full bg-brand-500/20 border-2 border-brand-500/40 flex items-center justify-center">
+            <div className="w-2.5 h-2.5 rounded-full bg-brand-500" />
           </div>
         </div>
       </div>
@@ -95,9 +95,9 @@ const Onboarding3 = () => {
           <div className="flex items-center gap-2">
             <span className="w-2 h-2 rounded-full bg-gray-300" />
             <span className="w-2 h-2 rounded-full bg-gray-300" />
-            <span className="w-6 h-2 rounded-full bg-[#F5B800]" />
+            <span className="w-6 h-2 rounded-full bg-brand-600" />
           </div>
-          <span className="text-[10px] font-semibold tracking-widest uppercase text-gray-400">
+          <span className="text-[10px] font-semibold text-gray-400">
             Step 3 of 3
           </span>
         </div>

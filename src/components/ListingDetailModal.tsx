@@ -11,7 +11,7 @@ import {
   Sparkles,
 } from "lucide-react";
 
-import { getListingById } from "../services/listings";
+import { getListingById, getListingCoords } from "../services/listings";
 import ListingReviewsSection from "./ListingReviewsSection";
 
 
@@ -30,25 +30,54 @@ export const ListingDetailModal: React.FC<ListingDetailModalProps> = ({
   userCoords,
   children,
 }) => {
-  const [activePhotoIdx, setActivePhotoIdx] = useState(0);
+  // Photo index is scoped to the listing it was set for, so it resets to 0
+  // whenever listingId changes (no effect needed).
+  const [photoState, setPhotoState] = useState<{ id: string | null; idx: number }>({
+    id: listingId,
+    idx: 0,
+  });
+  const rawPhotoIdx = photoState.id === listingId ? photoState.idx : 0;
+  const setActivePhotoIdx = (update: (prev: number) => number) =>
+    setPhotoState((prev) => ({
+      id: listingId,
+      idx: update(prev.id === listingId ? prev.idx : 0),
+    }));
 
   // ── Step 5: Live Query calls GET /api/listings/:listingId ─────────────────
-  // Automatically triggers backend view tracking deduplication over 30 mins
+  // Automatically triggers backend view tracking deduplication over 30 mins.
+  // Coordinates are deliberately NOT part of the query key — GPS jitter must
+  // not refetch (and log another view). They're rounded to ~100m (3 dp).
   const {
     data: listingData,
     isLoading,
     isError,
     error,
   } = useQuery({
-    queryKey: ["listing-detail", listingId, userCoords?.lat, userCoords?.lng],
-    queryFn: () => getListingById(listingId!, userCoords),
+    queryKey: ["listing-detail", listingId],
+    queryFn: () =>
+      getListingById(
+        listingId!,
+        userCoords
+          ? {
+              lat: Math.round(userCoords.lat * 1000) / 1000,
+              lng: Math.round(userCoords.lng * 1000) / 1000,
+            }
+          : undefined
+      ),
     enabled: Boolean(isOpen && listingId),
+    staleTime: 5 * 60 * 1000,
   });
 
   if (!isOpen || !listingId) return null;
 
   const listing = listingData?.listing;
   const photos = listing?.photoUrls || [];
+  const activePhotoIdx = photos.length > 0 ? Math.min(rawPhotoIdx, photos.length - 1) : 0;
+  const listingCoords = getListingCoords(listing?.location);
+  const errorMessage = (() => {
+    const data = (error as { response?: { data?: { message?: unknown } } } | null)?.response?.data;
+    return typeof data?.message === "string" ? data.message : null;
+  })();
 
   return (
     <div
@@ -82,18 +111,18 @@ export const ListingDetailModal: React.FC<ListingDetailModalProps> = ({
                 />
               </div>
             ) : (
-              <div className="w-10 h-10 rounded-xl bg-[#005047]/10 flex items-center justify-center text-[#005047] shrink-0">
+              <div className="w-10 h-10 rounded-xl bg-brand-700/10 flex items-center justify-center text-brand-700 shrink-0">
                 <Store className="w-5 h-5" />
               </div>
             )}
             <div>
               <h3
                 id="listing-detail-title"
-                className="text-base font-bold text-[#1C1B1B] m-0"
+                className="text-base font-bold text-ink m-0"
               >
                 {listing?.businessName || "Vendor Details"}
               </h3>
-              <p className="text-xs text-[#747878] m-0 mt-0.5">
+              <p className="text-xs text-ink-muted m-0 mt-0.5">
                 {listing?.category || "Corridor Merchant"}
               </p>
             </div>
@@ -101,7 +130,7 @@ export const ListingDetailModal: React.FC<ListingDetailModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="w-8 h-8 rounded-full bg-[#F4F1EE] flex items-center justify-center text-[#444748] hover:text-[#1C1B1B] hover:bg-[#EBE8E7] transition-colors cursor-pointer"
+            className="w-8 h-8 rounded-full bg-surface flex items-center justify-center text-ink-soft hover:text-ink hover:bg-line transition-colors cursor-pointer"
             aria-label="Close details"
           >
             <X className="w-4 h-4" />
@@ -112,15 +141,14 @@ export const ListingDetailModal: React.FC<ListingDetailModalProps> = ({
         <div className="p-5 sm:p-6 overflow-y-auto flex flex-col gap-5">
           {isLoading ? (
             <div className="flex flex-col items-center justify-center py-12 gap-3 text-neutral-400">
-              <Loader2 className="w-8 h-8 animate-spin text-[#005047]" />
+              <Loader2 className="w-8 h-8 animate-spin text-brand-700" />
               <span className="text-xs">Loading vendor details...</span>
             </div>
           ) : isError ? (
-            <div className="bg-[#FCE8E6] text-[#BA1A1A] text-xs font-semibold p-4 rounded-xl flex items-center gap-2 border border-[#BA1A1A]/20">
+            <div className="bg-danger-50 text-danger text-xs font-semibold p-4 rounded-xl flex items-center gap-2 border border-danger/20">
               <AlertCircle className="w-5 h-5 shrink-0" />
               <span>
-                {(error as any)?.response?.data?.message ||
-                  "Unable to load vendor listing details."}
+                {errorMessage || "Unable to load vendor listing details."}
               </span>
             </div>
           ) : listing ? (
@@ -175,7 +203,7 @@ export const ListingDetailModal: React.FC<ListingDetailModalProps> = ({
                   )}
                 </div>
               ) : (
-                <div className="w-full h-32 rounded-2xl bg-[#005047]/5 border border-[#005047]/10 flex flex-col items-center justify-center text-[#005047] gap-1.5">
+                <div className="w-full h-32 rounded-2xl bg-brand-700/5 border border-brand-700/10 flex flex-col items-center justify-center text-brand-700 gap-1.5">
                   <Store className="w-8 h-8 opacity-70" />
                   <span className="text-xs font-medium opacity-80">
                     Verified Corridor Merchant
@@ -186,26 +214,26 @@ export const ListingDetailModal: React.FC<ListingDetailModalProps> = ({
               {/* Description & Details */}
               <div className="flex flex-col gap-2">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-[#1C1B1B]">
+                  <span className="text-xs font-bold text-ink">
                     About this business
                   </span>
-                  <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[#005047] bg-[#79F7E3]/30 px-2 py-0.5 rounded-full">
+                  <span className="inline-flex items-center gap-1 text-[10px] font-bold text-brand-700 bg-brand-100/30 px-2 py-0.5 rounded-full">
                     <Sparkles className="w-3 h-3" />
                     Live Corridor Vendor
                   </span>
                 </div>
-                <p className="text-xs text-[#444748] leading-relaxed whitespace-pre-line m-0">
+                <p className="text-xs text-ink-soft leading-relaxed whitespace-pre-line m-0">
                   {listing.description}
                 </p>
               </div>
 
               {/* Location Coordinates Badge */}
-              {listing.location && (
-                <div className="flex items-center gap-2 p-3 rounded-xl bg-[#F4F1EE] text-[#444748] text-xs">
-                  <MapPin className="w-4 h-4 text-[#005047] shrink-0" />
+              {listingCoords && (
+                <div className="flex items-center gap-2 p-3 rounded-xl bg-surface text-ink-soft text-xs">
+                  <MapPin className="w-4 h-4 text-brand-700 shrink-0" />
                   <span className="truncate">
-                    GPS: {listing.location.lat.toFixed(4)},{" "}
-                    {listing.location.lng.toFixed(4)}
+                    GPS: {listingCoords.lat.toFixed(4)},{" "}
+                    {listingCoords.lng.toFixed(4)}
                   </span>
                 </div>
               )}

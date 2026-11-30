@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
 import { X, Store, AlertCircle } from "lucide-react";
 import { updateProfile } from "../services/auth";
 import { useAuth } from "../contexts/AuthContext";
@@ -31,14 +31,19 @@ export const EditBusinessDetailsModal: React.FC<EditBusinessDetailsModalProps> =
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  useEffect(() => {
+  // Reset the form only on the closed → open transition, so a background
+  // refetch of the initial* props doesn't wipe edits while the modal is open.
+  // (Adjusting state during render — https://react.dev/learn/you-might-not-need-an-effect)
+  const [wasOpen, setWasOpen] = useState(isOpen);
+  if (isOpen !== wasOpen) {
+    setWasOpen(isOpen);
     if (isOpen) {
       setBusinessName(initialBusinessName);
       setCategory(initialCategory);
       setBusinessAddress(initialBusinessAddress || "");
       setErrorMessage(null);
     }
-  }, [isOpen, initialBusinessName, initialCategory, initialBusinessAddress]);
+  }
 
   if (!isOpen) return null;
 
@@ -80,10 +85,12 @@ export const EditBusinessDetailsModal: React.FC<EditBusinessDetailsModalProps> =
         onSuccess();
       }
       onClose();
-    } catch (err: any) {
+    } catch (err: unknown) {
+      const apiMessage = (err as { response?: { data?: { message?: unknown } } })
+        ?.response?.data?.message;
       const msg =
-        err?.response?.data?.message ||
-        err?.message ||
+        (typeof apiMessage === "string" ? apiMessage : null) ||
+        (err instanceof Error ? err.message : null) ||
         "Failed to update business details.";
       setErrorMessage(msg);
     } finally {
@@ -106,14 +113,14 @@ export const EditBusinessDetailsModal: React.FC<EditBusinessDetailsModalProps> =
         {/* Header */}
         <div className="flex items-center justify-between px-5 sm:px-6 py-4 border-b border-black/5 shrink-0">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-[#005047]/10 flex items-center justify-center text-[#005047] shrink-0">
+            <div className="w-10 h-10 rounded-xl bg-brand-700/10 flex items-center justify-center text-brand-700 shrink-0">
               <Store className="w-5 h-5" />
             </div>
             <div>
-              <h3 id="edit-business-title" className="text-base font-bold text-[#1C1B1B] m-0">
+              <h3 id="edit-business-title" className="text-base font-bold text-ink m-0">
                 Business Details
               </h3>
-              <p className="text-xs text-[#747878] m-0 mt-0.5">
+              <p className="text-xs text-ink-muted m-0 mt-0.5">
                 Update your commercial profile
               </p>
             </div>
@@ -121,7 +128,7 @@ export const EditBusinessDetailsModal: React.FC<EditBusinessDetailsModalProps> =
           <button
             type="button"
             onClick={onClose}
-            className="w-8 h-8 rounded-full bg-[#F4F1EE] flex items-center justify-center text-[#444748] hover:text-[#1C1B1B] hover:bg-[#EBE8E7] transition-colors cursor-pointer"
+            className="w-8 h-8 rounded-full bg-surface flex items-center justify-center text-ink-soft hover:text-ink hover:bg-line transition-colors cursor-pointer"
             aria-label="Close modal"
           >
             <X className="w-4 h-4" />
@@ -131,14 +138,14 @@ export const EditBusinessDetailsModal: React.FC<EditBusinessDetailsModalProps> =
         {/* Form Body */}
         <form onSubmit={handleSubmit} className="p-5 sm:p-6 flex flex-col gap-4">
           {errorMessage && (
-            <div className="bg-[#FCE8E6] text-[#BA1A1A] text-xs font-semibold p-3 rounded-xl flex items-center gap-2 border border-[#BA1A1A]/20">
+            <div className="bg-danger-50 text-danger text-xs font-semibold p-3 rounded-xl flex items-center gap-2 border border-danger/20">
               <AlertCircle className="w-4 h-4 shrink-0" />
               <span>{errorMessage}</span>
             </div>
           )}
 
           <div className="flex flex-col gap-1.5">
-            <label htmlFor="edit-business-name" className="text-xs font-bold text-[#1C1B1B]">
+            <label htmlFor="edit-business-name" className="text-xs font-bold text-ink">
               Business Name
             </label>
             <input
@@ -147,12 +154,12 @@ export const EditBusinessDetailsModal: React.FC<EditBusinessDetailsModalProps> =
               value={businessName}
               onChange={(e) => setBusinessName(e.target.value)}
               placeholder="e.g. Iya Basira Buka & Drinks"
-              className="w-full text-xs p-3 rounded-xl border border-neutral-200 focus:border-[#005047] focus:ring-1 focus:ring-[#005047] outline-none transition-all text-[#1C1B1B]"
+              className="w-full text-xs p-3 rounded-xl border border-neutral-200 focus:border-brand-700 focus:ring-1 focus:ring-brand-700 outline-none transition-all text-ink"
             />
           </div>
 
           <div className="flex flex-col gap-1.5">
-            <label htmlFor="edit-business-category" className="text-xs font-bold text-[#1C1B1B]">
+            <label htmlFor="edit-business-category" className="text-xs font-bold text-ink">
               Business Category
             </label>
             <input
@@ -161,12 +168,12 @@ export const EditBusinessDetailsModal: React.FC<EditBusinessDetailsModalProps> =
               value={category}
               onChange={(e) => setCategory(e.target.value)}
               placeholder="e.g. Food & Dining, POS & Airtime, Retail"
-              className="w-full text-xs p-3 rounded-xl border border-neutral-200 focus:border-[#005047] focus:ring-1 focus:ring-[#005047] outline-none transition-all text-[#1C1B1B]"
+              className="w-full text-xs p-3 rounded-xl border border-neutral-200 focus:border-brand-700 focus:ring-1 focus:ring-brand-700 outline-none transition-all text-ink"
             />
           </div>
 
           <div className="flex flex-col gap-1.5">
-            <label htmlFor="edit-business-address" className="text-xs font-bold text-[#1C1B1B]">
+            <label htmlFor="edit-business-address" className="text-xs font-bold text-ink">
               Business Address (Optional)
             </label>
             <input
@@ -175,7 +182,7 @@ export const EditBusinessDetailsModal: React.FC<EditBusinessDetailsModalProps> =
               value={businessAddress}
               onChange={(e) => setBusinessAddress(e.target.value)}
               placeholder="e.g. Beside Main Terminal Gate 2, Oshodi"
-              className="w-full text-xs p-3 rounded-xl border border-neutral-200 focus:border-[#005047] focus:ring-1 focus:ring-[#005047] outline-none transition-all text-[#1C1B1B]"
+              className="w-full text-xs p-3 rounded-xl border border-neutral-200 focus:border-brand-700 focus:ring-1 focus:ring-brand-700 outline-none transition-all text-ink"
             />
           </div>
 

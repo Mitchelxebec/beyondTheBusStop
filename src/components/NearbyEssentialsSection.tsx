@@ -4,6 +4,7 @@ import {
   Hospital,
   MapPin,
   Store as VendorIcon,
+  ShoppingBasket,
   ArrowRight,
   ExternalLink,
 } from "lucide-react";
@@ -15,19 +16,22 @@ export type EssentialsCategoryFilter =
   | "all"
   | "hospital"
   | "police"
+  | "market"
   | "vendor";
 
 // ── Category Icon Mapper ───────────────────────────────────────────────────────
 const PLACE_CATEGORY_ICON: Record<string, React.ReactNode> = {
-  hospital: <Hospital className="w-4 h-4 text-[#BA1A1A]" />,
-  police: <Shield className="w-4 h-4 text-[#005047]" />,
-  vendor: <VendorIcon className="w-4 h-4 text-[#005047]" />,
+  hospital: <Hospital className="w-4 h-4 text-danger" />,
+  police: <Shield className="w-4 h-4 text-brand-700" />,
+  market: <ShoppingBasket className="w-4 h-4 text-amber-700" />,
+  vendor: <VendorIcon className="w-4 h-4 text-brand-700" />,
 };
 
 const PLACE_CATEGORY_BG: Record<string, string> = {
-  hospital: "bg-[#FCE8E6]",
-  police: "bg-[#E6FAF6]",
-  vendor: "bg-[#79F7E3]/25",
+  hospital: "bg-danger-50",
+  police: "bg-brand-50",
+  market: "bg-amber-50",
+  vendor: "bg-brand-100/25",
 };
 
 interface NearbyEssentialsSectionProps {
@@ -38,6 +42,11 @@ interface NearbyEssentialsSectionProps {
   initialFilter?: EssentialsCategoryFilter;
   onViewAll?: (activeFilter: EssentialsCategoryFilter) => void;
   showHeader?: boolean;
+  /** Show an error state (with optional Retry) instead of the list */
+  isError?: boolean;
+  onRetry?: () => void;
+  /** Overrides the empty-state message (e.g. when coordinates are unavailable) */
+  emptyMessage?: string;
 }
 
 export const NearbyEssentialsSection: React.FC<NearbyEssentialsSectionProps> = ({
@@ -48,6 +57,9 @@ export const NearbyEssentialsSection: React.FC<NearbyEssentialsSectionProps> = (
   initialFilter = "all",
   onViewAll,
   showHeader = true,
+  isError = false,
+  onRetry,
+  emptyMessage,
 }) => {
   const [activeCategoryFilter, setActiveCategoryFilter] =
     useState<EssentialsCategoryFilter>(initialFilter);
@@ -75,17 +87,17 @@ export const NearbyEssentialsSection: React.FC<NearbyEssentialsSectionProps> = (
       {showHeader && (
         <div className="flex items-center justify-between">
           <div>
-            <span className="text-[10px] font-bold uppercase tracking-wider text-[#59DBC7]">
+            <span className="text-[10px] font-bold text-brand-300">
               Safety & Surroundings
             </span>
             <h2
               id="nearby-essentials-heading"
-              className="text-base sm:text-lg font-bold text-[#1C1B1B] m-0"
+              className="text-base sm:text-lg font-bold text-ink m-0"
             >
               Nearby Essentials Along Route
             </h2>
           </div>
-          <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-[#F4F1EE] text-[#444748]">
+          <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-surface text-ink-soft">
             {filteredEssentials.length} Found
           </span>
         </div>
@@ -97,6 +109,7 @@ export const NearbyEssentialsSection: React.FC<NearbyEssentialsSectionProps> = (
           { id: "all", label: "All Essentials" },
           { id: "hospital", label: "Hospitals", icon: Hospital },
           { id: "police", label: "Police Stations", icon: Shield },
+          { id: "market", label: "Markets", icon: ShoppingBasket },
           { id: "vendor", label: "Listed Vendors", icon: VendorIcon },
         ].map((tab) => {
           const isActive = activeCategoryFilter === tab.id;
@@ -110,8 +123,8 @@ export const NearbyEssentialsSection: React.FC<NearbyEssentialsSectionProps> = (
               }
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold shrink-0 transition-all cursor-pointer ${
                 isActive
-                  ? "bg-[#005047] text-white shadow-xs"
-                  : "bg-white text-[#444748] border border-neutral-200 hover:border-neutral-400"
+                  ? "bg-brand-700 text-white shadow-xs"
+                  : "bg-white text-ink-soft border border-neutral-200 hover:border-neutral-400"
               }`}
             >
               {Icon && <Icon className="w-3.5 h-3.5" />}
@@ -123,12 +136,28 @@ export const NearbyEssentialsSection: React.FC<NearbyEssentialsSectionProps> = (
 
       {/* Essentials Grid / Cards */}
       {isLoading ? (
-        <div className="bg-white rounded-2xl p-6 text-center text-xs text-[#747878] border border-neutral-100">
+        <div className="bg-white rounded-2xl p-6 text-center text-xs text-ink-muted border border-neutral-100">
           Finding hospitals, police stations, and essentials near {destName || "destination"}…
         </div>
+      ) : isError ? (
+        <div
+          role="alert"
+          className="bg-white rounded-2xl p-6 text-center text-xs text-ink-muted border border-neutral-100 flex flex-col items-center gap-3"
+        >
+          <span>We couldn't load nearby essentials right now.</span>
+          {onRetry && (
+            <button
+              type="button"
+              onClick={onRetry}
+              className="px-4 py-2 rounded-xl border border-brand-700 text-brand-700 bg-white hover:bg-brand-800/5 text-xs font-bold cursor-pointer"
+            >
+              Retry
+            </button>
+          )}
+        </div>
       ) : filteredEssentials.length === 0 ? (
-        <div className="bg-white rounded-2xl p-6 text-center text-xs text-[#747878] border border-neutral-100">
-          No nearby locations found for this filter.
+        <div className="bg-white rounded-2xl p-6 text-center text-xs text-ink-muted border border-neutral-100">
+          {emptyMessage || "No nearby locations found for this filter."}
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -136,22 +165,33 @@ export const NearbyEssentialsSection: React.FC<NearbyEssentialsSectionProps> = (
             const cat = place.category || "vendor";
             const icon =
               PLACE_CATEGORY_ICON[cat] || (
-                <MapPin className="w-4 h-4 text-[#747878]" />
+                <MapPin className="w-4 h-4 text-ink-muted" />
               );
             const bg = PLACE_CATEGORY_BG[cat] || "bg-neutral-100";
             const isVendor = cat === "vendor";
+            const openListing = () => setSelectedListingId(place.placeId);
 
             return (
               <article
                 key={place.placeId}
-                onClick={() => {
-                  if (isVendor) {
-                    setSelectedListingId(place.placeId);
-                  }
-                }}
+                // Vendor cards open the listing modal — expose them as buttons
+                {...(isVendor
+                  ? {
+                      role: "button",
+                      tabIndex: 0,
+                      "aria-label": `View ${place.name} listing`,
+                      onClick: openListing,
+                      onKeyDown: (e: React.KeyboardEvent<HTMLElement>) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          openListing();
+                        }
+                      },
+                    }
+                  : {})}
                 className={`bg-white rounded-xl p-3.5 border border-neutral-100 shadow-xs flex items-start gap-3 transition-all ${
                   isVendor
-                    ? "hover:border-[#005047]/40 hover:shadow-sm cursor-pointer"
+                    ? "hover:border-brand-700/40 hover:shadow-sm cursor-pointer focus-visible:outline-2 focus-visible:outline-brand-700"
                     : "hover:border-neutral-300"
                 }`}
               >
@@ -173,23 +213,27 @@ export const NearbyEssentialsSection: React.FC<NearbyEssentialsSectionProps> = (
                 </div>
                 <div className="flex flex-col min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-1">
-                    <span className="text-xs font-bold text-[#1C1B1B] truncate">
+                    <span className="text-xs font-bold text-ink truncate">
                       {place.name}
                     </span>
                     {isVendor && (
-                      <span className="inline-flex items-center gap-0.5 text-[9px] font-bold px-1.5 py-0.2 rounded bg-[#79F7E3]/30 text-[#005047] shrink-0">
-                        Vendor
+                      <span
+                        className={`inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded shrink-0 ${
+                          place.sponsored ? "bg-amber-100 text-amber-800" : "bg-brand-50 text-brand-700"
+                        }`}
+                      >
+                        {place.sponsored ? "Sponsored" : "Vendor"}
                         <ExternalLink className="w-2.5 h-2.5" />
                       </span>
                     )}
                   </div>
 
-                  <span className="text-[11px] text-[#747878] truncate">
+                  <span className="text-[11px] text-ink-muted truncate">
                     {place.address}
                   </span>
 
-                  <div className="flex items-center gap-2 mt-1 text-[11px] font-medium text-[#444748]">
-                    <span className="font-bold text-[#005047]">
+                  <div className="flex items-center gap-2 mt-1 text-[11px] font-medium text-ink-soft">
+                    <span className="font-bold text-brand-700">
                       {place.distance} {place.distanceUnit || "km"} away
                     </span>
                     {place.rating && <span>• ⭐ {place.rating}</span>}
@@ -198,8 +242,8 @@ export const NearbyEssentialsSection: React.FC<NearbyEssentialsSectionProps> = (
                         <span
                           className={
                             place.openNow
-                              ? "text-[#007A62] font-semibold"
-                              : "text-[#BA1A1A]"
+                              ? "text-brand-600 font-semibold"
+                              : "text-danger"
                           }
                         >
                           • {place.openNow ? "Open Now" : "Closed"}
@@ -220,7 +264,7 @@ export const NearbyEssentialsSection: React.FC<NearbyEssentialsSectionProps> = (
             type="button"
             id="view-all-essentials-btn"
             onClick={() => onViewAll(activeCategoryFilter)}
-            className="w-full sm:w-auto px-6 py-2.5 rounded-xl border border-[#005047] text-[#005047] bg-white hover:bg-[#005047]/5 active:scale-95 transition-all text-xs font-bold flex items-center justify-center gap-2 cursor-pointer shadow-2xs"
+            className="w-full sm:w-auto px-6 py-2.5 rounded-xl border border-brand-700 text-brand-700 bg-white hover:bg-brand-800/5 active:scale-95 transition-all text-xs font-bold flex items-center justify-center gap-2 cursor-pointer shadow-2xs"
           >
             <span>View All {filteredEssentials.length} Essentials</span>
             <ArrowRight className="w-4 h-4" />

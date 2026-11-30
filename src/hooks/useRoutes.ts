@@ -1,7 +1,13 @@
 /* any future page needing route data should use this hook rather than a fresh useQuery call */
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { getAllRoutes, getRouteById, searchRoutes } from "../services/routes";
-import { getRoutePlaceName, type Route, type RouteSearchParams } from "../types/routes";
+import {
+  getRoutePlaceName,
+  getRoutePlaceCoords,
+  type Route,
+  type RouteSearchParams,
+} from "../types/routes";
+import { resolveCoordinates } from "../services/locations";
 
 export const ROUTE_QUERY_KEYS = {
   all: ["routes", "all"] as const,
@@ -101,6 +107,46 @@ export function useRouteById(id?: string): UseQueryResult<Route | null, Error> {
     },
     enabled: Boolean(id),
   });
+}
+
+type LatLng = { lat: number; lng: number };
+
+/**
+ * Origin/destination coordinates for a route. Uses the route's stored lat/lng
+ * when present and only falls back to a name lookup otherwise. Values are null
+ * until known (never a hardcoded default), so callers can gate map/nearby queries.
+ */
+export function useRouteCoordinates(route?: Route | null): {
+  origin: LatLng | null;
+  dest: LatLng | null;
+  isResolving: boolean;
+} {
+  const storedOrigin = getRoutePlaceCoords(route?.origin);
+  const storedDest = getRoutePlaceCoords(route?.destination);
+  const originName = getRoutePlaceName(route?.origin);
+  const destName = getRoutePlaceName(route?.destination);
+  const needsLookup =
+    Boolean(route) &&
+    ((!storedOrigin && Boolean(originName)) || (!storedDest && Boolean(destName)));
+
+  const { data, isLoading } = useQuery({
+    queryKey: ["route-coords", originName, destName],
+    queryFn: async () => {
+      const [origin, dest] = await Promise.all([
+        storedOrigin ? Promise.resolve(storedOrigin) : resolveCoordinates(originName),
+        storedDest ? Promise.resolve(storedDest) : resolveCoordinates(destName),
+      ]);
+      return { origin, dest };
+    },
+    enabled: needsLookup,
+    staleTime: Infinity,
+  });
+
+  return {
+    origin: storedOrigin ?? data?.origin ?? null,
+    dest: storedDest ?? data?.dest ?? null,
+    isResolving: needsLookup && isLoading,
+  };
 }
 
 export default useRoutes;

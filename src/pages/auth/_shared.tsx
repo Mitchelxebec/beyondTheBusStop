@@ -1,3 +1,5 @@
+import CityMap from "../../components/landing/CityMap";
+
 /** Shared atoms used across all auth pages. Not exported from components — auth-only. */
 
 export const GoogleIcon = () => (
@@ -42,20 +44,60 @@ export const MailIcon = () => (
   </svg>
 );
 
-/** Divider between primary and OAuth buttons */
+/** Divider between primary and secondary actions */
 export const OrDivider = () => (
-  <div className="flex items-center gap-3 w-full">
-    <div className="flex-1 h-px bg-gray-200" />
-    <span className="text-[11px] text-gray-400 font-medium tracking-wider uppercase">or</span>
-    <div className="flex-1 h-px bg-gray-200" />
+  <div className="flex w-full items-center gap-3">
+    <div className="h-px flex-1 bg-line" />
+    <span className="text-xs text-ink-faint">or</span>
+    <div className="h-px flex-1 bg-line" />
   </div>
 );
 
-/** Wrapper that centres auth card content on larger screens */
+/**
+ * Shared layout for every auth screen (login, sign-up, verify, reset).
+ * Phone: logo bar on top, form below. Desktop: form on the left, a quiet
+ * brand panel on the right. Content animates in once.
+ */
 export const AuthShell = ({ children }: { children: React.ReactNode }) => (
-  <main className="min-h-screen bg-[#F5F5F0] flex flex-col items-center justify-center px-5 py-10">
-    <div className="w-full max-w-sm flex flex-col items-center gap-6">
-      {children}
+  <div className="flex min-h-dvh bg-white">
+    <div className="flex flex-1 flex-col px-5 safe-top sm:px-10">
+      <header className="flex h-16 items-center sm:h-20">
+        <a href="/" className="flex items-center gap-2" aria-label="Beyond the Bus Stop home">
+          <img src="/icons/logo-mark.svg" alt="" className="h-7 w-7" />
+          <span className="text-[17px] font-semibold tracking-tight text-ink">BTBS</span>
+        </a>
+      </header>
+      <main className="flex flex-1 items-center justify-center pb-12 pt-4">
+        <div className="auth-stack flex w-full max-w-[400px] flex-col items-stretch gap-6">{children}</div>
+      </main>
     </div>
-  </main>
+
+    <aside className="relative hidden w-[44%] max-w-[640px] overflow-hidden bg-surface lg:block" aria-hidden="true">
+      <div className="absolute inset-x-0 top-10 opacity-90">
+        <CityMap />
+      </div>
+      <div className="relative flex h-full flex-col justify-end p-12">
+        <div className="float-soft mb-10 w-[260px] self-end rounded-2xl bg-white p-5 shadow-[0_20px_50px_-15px_rgba(17,24,39,0.25)] ring-1 ring-black/5">
+          <p className="text-xs text-ink-muted">Ojota → CMS · Danfo</p>
+          <p className="mt-1 text-2xl font-semibold tracking-tight text-ink">₦600–700</p>
+          <div className="mt-3 h-1.5 rounded-full bg-line">
+            <div className="h-1.5 w-4/5 rounded-full bg-brand-500" />
+          </div>
+          <p className="mt-2 text-xs font-medium text-brand-700">High confidence · 10 riders this week</p>
+        </div>
+        <p className="max-w-sm text-[28px] font-semibold leading-tight tracking-tight text-ink">
+          Know the fare, before you board.
+        </p>
+        <p className="mt-3 max-w-sm text-ink-muted">Fares confirmed by Lagos commuters, updated every time someone rides.</p>
+      </div>
+    </aside>
+  </div>
+);
+
+/** Consistent page heading for auth screens */
+export const AuthHeading = ({ title, subtitle }: { title: string; subtitle?: React.ReactNode }) => (
+  <div className="flex flex-col gap-1.5">
+    <h1 className="text-[28px] font-semibold leading-tight tracking-tight text-ink">{title}</h1>
+    {subtitle && <p className="text-[15px] text-ink-muted">{subtitle}</p>}
+  </div>
 );
